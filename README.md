@@ -14,11 +14,11 @@ Seluruh komponen — firmware di ESP32 maupun simulator di laptop — memakai pu
 
 ```mermaid
 flowchart LR
-  S["Sensor Sharp + MQ-135<br/>atau Simulasi Ruang Asap"] --> E["ESP32 / Simulator<br/>(karhutla-core)"]
+  S["Sensor Sharp + MQ-135 / Simulasi Ruang Asap"] --> E["ESP32 / Simulator (karhutla-core)"]
   E -->|"MQTT :6669"| M["Broker Mosquitto (:6669)"]
-  M --> H["Server / Desktop Host (:8080)<br/>Simulasi SITL/HILS + Log CSV + Flash Sync"]
+  M --> H["Server / Desktop Host (:8080): SITL/HILS, Log CSV & Flash Sync"]
   H -->|"HTTP / WebSocket"| UI["Web WASM / Desktop / Android APK"]
-  M -.->|"Mode Direct MQTT :6669<br/>(tanpa perantara laptop)" .-> MOB["Aplikasi Desktop / Android APK"]
+  M -.->|"Direct MQTT :6669 (tanpa perantara laptop)"| MOB["Aplikasi Desktop / Android APK"]
 ```
 
 ---
