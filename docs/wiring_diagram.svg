@@ -1,0 +1,358 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 780" width="1240" height="780" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <marker id="dot-black" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="5" markerHeight="5">
+      <circle cx="4" cy="4" r="3.5" fill="#1E293B"/>
+    </marker>
+    <style>
+      .title { font-size: 20px; font-weight: 800; fill: #0F172A; letter-spacing: 0.4px; }
+      .subtitle { font-size: 12.5px; font-weight: 500; fill: #475569; }
+      .card { fill: #FFFFFF; stroke: #94A3B8; stroke-width: 1.5; }
+      .card-hdr { font-size: 13.5px; font-weight: 700; fill: #0F172A; }
+      .card-sub { font-size: 11px; font-weight: 500; fill: #475569; }
+      .pin-lbl { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; font-weight: 600; fill: #1E293B; }
+      .pin-lbl-w { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; font-weight: 600; fill: #F8FAFC; }
+      .pin-note { font-size: 10.5px; fill: #475569; }
+      .comp-box { fill: #FEF3C7; stroke: #D97706; stroke-width: 1.3; }
+      .comp-txt { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10px; font-weight: 700; fill: #92400E; }
+      .warn-title { font-size: 12.5px; font-weight: 700; fill: #991B1B; }
+      .warn-txt { font-size: 11.5px; fill: #7F1D1D; }
+      .leg-title { font-size: 12.5px; font-weight: 700; fill: #0F172A; }
+      .leg-txt { font-size: 11.5px; fill: #334155; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="2" y="2" width="1236" height="776" rx="14" fill="#FAFBFC" stroke="#CBD5E1" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="30" y="34" class="title">WIRING DIAGRAM HARDWARE ESP32 — KARHUTLA EDGE-IOT</text>
+  <text x="30" y="55" class="subtitle">Referensi Pin Firmware Rust Embassy (karhutla_esp32_rs/src/hardware.rs) &amp; Fallback ESP-IDF (config.h) • ADC1 Aman Saat Wi-Fi Aktif</text>
+  <line x1="28" y1="70" x2="1212" y2="70" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- ================= POWER & GND VERTICAL BUSES (LEFT) ================= -->
+  <!-- Bus 5V (x=422), Bus GND (x=446) -->
+  <!-- Draw after pin positions are defined for exact clarity -->
+
+  <!-- ================= LEFT COLUMN: SENSORS & RTC ================= -->
+
+  <!-- 1. SHARP GP2Y1010AU0F -->
+  <rect x="28" y="88" width="250" height="196" rx="10" class="card"/>
+  <rect x="28" y="88" width="250" height="32" rx="10" fill="#EFF6FF"/>
+  <rect x="28" y="108" width="250" height="12" fill="#EFF6FF"/>
+  <line x1="28" y1="120" x2="278" y2="120" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="40" y="109" class="card-hdr">Sharp GP2Y1010AU0F (Debu)</text>
+  <text x="40" y="138" class="card-sub">Sensor Optik PM-proxy (Catu 5V)</text>
+
+  <text x="268" y="160" text-anchor="end" class="pin-lbl">V-LED (Pin 1)</text>
+  <text x="268" y="186" text-anchor="end" class="pin-lbl">GND (Pin 2/4)</text>
+  <text x="268" y="212" text-anchor="end" class="pin-lbl">LED Trig (Pin 3)</text>
+  <text x="268" y="238" text-anchor="end" class="pin-lbl">Vcc 5V (Pin 6)</text>
+  <text x="268" y="266" text-anchor="end" class="pin-lbl">Vo Analog (Pin 5)</text>
+  <circle cx="278" cy="156" r="4" fill="#DC2626"/>
+  <circle cx="278" cy="182" r="4" fill="#1E293B"/>
+  <circle cx="278" cy="208" r="4" fill="#2563EB"/>
+  <circle cx="278" cy="234" r="4" fill="#DC2626"/>
+  <circle cx="278" cy="262" r="4" fill="#D97706"/>
+
+  <!-- R150 + C220uF for Sharp V-LED -->
+  <path d="M 278 156 L 304 156" stroke="#DC2626" stroke-width="2.4" fill="none"/>
+  <rect x="304" y="146" width="52" height="20" rx="4" class="comp-box"/>
+  <text x="330" y="160" text-anchor="middle" class="comp-txt">150 Ω</text>
+  <path d="M 356 156 L 422 156" stroke="#DC2626" stroke-width="2.4" fill="none"/>
+  <!-- C220uF shunt between V-LED node and GND -->
+  <circle cx="292" cy="156" r="3" fill="#DC2626"/>
+  <path d="M 292 156 L 292 172 L 320 172" stroke="#1E293B" stroke-width="1.8" fill="none"/>
+  <rect x="320" y="165" width="54" height="15" rx="3" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.2"/>
+  <text x="347" y="176" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0369A1">C 220 µF</text>
+  <path d="M 374 172 L 446 172" stroke="#1E293B" stroke-width="1.8" fill="none"/>
+  <circle cx="446" cy="172" r="3.5" fill="#1E293B"/>
+
+  <!-- 2. MQ-135 -->
+  <rect x="28" y="310" width="250" height="148" rx="10" class="card"/>
+  <rect x="28" y="310" width="250" height="32" rx="10" fill="#F5F3FF"/>
+  <rect x="28" y="330" width="250" height="12" fill="#F5F3FF"/>
+  <line x1="28" y1="342" x2="278" y2="342" stroke="#DDD6FE" stroke-width="1"/>
+  <text x="40" y="331" class="card-hdr">Sensor Gas MQ-135</text>
+  <text x="40" y="360" class="card-sub">Deteksi Gas Pembakaran (Catu 5V)</text>
+
+  <text x="268" y="388" text-anchor="end" class="pin-lbl">VCC (5V)</text>
+  <text x="268" y="416" text-anchor="end" class="pin-lbl">GND</text>
+  <text x="268" y="444" text-anchor="end" class="pin-lbl">AO (Analog 0–5V)</text>
+  <circle cx="278" cy="384" r="4" fill="#DC2626"/>
+  <circle cx="278" cy="412" r="4" fill="#1E293B"/>
+  <circle cx="278" cy="440" r="4" fill="#7C3AED"/>
+
+  <!-- 3. RTC DS3231 / DS1307 -->
+  <rect x="28" y="482" width="250" height="154" rx="10" class="card"/>
+  <rect x="28" y="482" width="250" height="32" rx="10" fill="#ECFDF5"/>
+  <rect x="28" y="502" width="250" height="12" fill="#ECFDF5"/>
+  <line x1="28" y1="514" x2="278" y2="514" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="40" y="503" class="card-hdr">RTC DS3231 / DS1307</text>
+  <text x="40" y="532" class="card-sub">I2C 0x68 (100 kHz) + Baterai CR2032</text>
+
+  <text x="268" y="556" text-anchor="end" class="pin-lbl">VCC (3.3V)</text>
+  <text x="268" y="580" text-anchor="end" class="pin-lbl">GND</text>
+  <text x="268" y="604" text-anchor="end" class="pin-lbl">SDA</text>
+  <text x="268" y="626" text-anchor="end" class="pin-lbl">SCL</text>
+  <circle cx="278" cy="552" r="4" fill="#EA580C"/>
+  <circle cx="278" cy="576" r="4" fill="#1E293B"/>
+  <circle cx="278" cy="600" r="4" fill="#0D9488"/>
+  <circle cx="278" cy="622" r="4" fill="#0284C7"/>
+
+  <!-- ================= VOLTAGE DIVIDERS (Sharp Vo & MQ-135 AO) ================= -->
+  <!-- Sharp Divider: Vo (278,262) -> R 10k -> Node (366,262) -> 20k to GND bus (446), and Node -> GPIO34 (490,322) -->
+  <path d="M 278 262 L 300 262" stroke="#D97706" stroke-width="2.4" fill="none"/>
+  <rect x="300" y="252" width="52" height="20" rx="4" class="comp-box"/>
+  <text x="326" y="266" text-anchor="middle" class="comp-txt">10 kΩ</text>
+  <path d="M 352 262 L 392 262 L 392 322 L 490 322" stroke="#D97706" stroke-width="2.4" fill="none"/>
+  <circle cx="366" cy="262" r="3" fill="#D97706"/>
+  <path d="M 366 262 L 366 276" stroke="#1E293B" stroke-width="1.8" fill="none"/>
+  <rect x="342" y="276" width="48" height="17" rx="3" class="comp-box"/>
+  <text x="366" y="288" text-anchor="middle" class="comp-txt">20 kΩ</text>
+  <path d="M 366 293 L 366 300 L 446 300" stroke="#1E293B" stroke-width="1.8" fill="none"/>
+  <circle cx="446" cy="300" r="3.5" fill="#1E293B"/>
+
+  <!-- MQ-135 Divider: AO (278,440) -> R 10k -> Node (366,440) -> 20k to GND, Node -> GPIO35 (490,374) -->
+  <path d="M 278 440 L 300 440" stroke="#7C3AED" stroke-width="2.4" fill="none"/>
+  <rect x="300" y="430" width="52" height="20" rx="4" class="comp-box"/>
+  <text x="326" y="444" text-anchor="middle" class="comp-txt">10 kΩ</text>
+  <path d="M 352 440 L 392 440 L 392 374 L 490 374" stroke="#7C3AED" stroke-width="2.4" fill="none"/>
+  <circle cx="366" cy="440" r="3" fill="#7C3AED"/>
+  <path d="M 366 440 L 366 452" stroke="#1E293B" stroke-width="1.8" fill="none"/>
+  <rect x="342" y="452" width="48" height="17" rx="3" class="comp-box"/>
+  <text x="366" y="464" text-anchor="middle" class="comp-txt">20 kΩ</text>
+  <path d="M 366 469 L 366 476 L 446 476" stroke="#1E293B" stroke-width="1.8" fill="none"/>
+  <circle cx="446" cy="476" r="3.5" fill="#1E293B"/>
+
+  <!-- ================= POWER & SIGNAL ROUTING (LEFT -> ESP32) ================= -->
+  <!-- Bus 5V Vertical (x=422) from ESP32 5V (490,174) -->
+  <path d="M 490 174 L 422 174 L 422 384 L 278 384" stroke="#DC2626" stroke-width="2.4" fill="none"/>
+  <path d="M 422 156 L 422 174" stroke="#DC2626" stroke-width="2.4" fill="none"/>
+  <circle cx="422" cy="174" r="3.5" fill="#DC2626"/>
+  <path d="M 278 234 L 422 234" stroke="#DC2626" stroke-width="2.4" fill="none"/>
+  <circle cx="422" cy="234" r="3.5" fill="#DC2626"/>
+
+  <!-- Bus GND Vertical (x=446) from ESP32 GND (490,270) -->
+  <path d="M 490 270 L 446 270 L 446 576 L 278 576" stroke="#1E293B" stroke-width="2.2" fill="none"/>
+  <path d="M 446 172 L 446 270" stroke="#1E293B" stroke-width="2.2" fill="none"/>
+  <circle cx="446" cy="270" r="3.5" fill="#1E293B"/>
+  <path d="M 278 182 L 446 182" stroke="#1E293B" stroke-width="2.2" fill="none"/>
+  <circle cx="446" cy="182" r="3.5" fill="#1E293B"/>
+  <path d="M 278 412 L 446 412" stroke="#1E293B" stroke-width="2.2" fill="none"/>
+  <circle cx="446" cy="412" r="3.5" fill="#1E293B"/>
+
+  <!-- Bus 3.3V from ESP32 3.3V (490,222) -> RTC VCC (278,552) via x=462 -->
+  <path d="M 490 222 L 462 222 L 462 552 L 278 552" stroke="#EA580C" stroke-width="2.2" fill="none"/>
+
+  <!-- Sharp LED Trig (278,208) -> GPIO4 (490,426) via x=406 -->
+  <path d="M 278 208 L 406 208 L 406 426 L 490 426" stroke="#2563EB" stroke-width="2.2" fill="none"/>
+
+  <!-- RTC SDA (278,600) -> GPIO21 (490,478) via x=434 -->
+  <path d="M 278 600 L 434 600 L 434 478 L 490 478" stroke="#0D9488" stroke-width="2.2" fill="none"/>
+
+  <!-- RTC SCL (278,622) -> GPIO22 (490,530) via x=456 -->
+  <path d="M 278 622 L 456 622 L 456 530 L 490 530" stroke="#0284C7" stroke-width="2.2" fill="none"/>
+
+  <!-- ================= CENTER: ESP32 DEVKIT ================= -->
+  <rect x="490" y="108" width="260" height="482" rx="14" fill="#0F172A" stroke="#334155" stroke-width="2"/>
+  <!-- PCB Antenna & ESP-WROOM-32 shield -->
+  <rect x="556" y="116" width="128" height="32" rx="4" fill="#1E293B" stroke="#475569" stroke-width="1"/>
+  <text x="620" y="137" text-anchor="middle" font-size="11.5" font-weight="700" fill="#E2E8F0">ESP-WROOM-32</text>
+  <rect x="562" y="160" width="116" height="44" rx="6" fill="#1E293B"/>
+  <text x="620" y="180" text-anchor="middle" font-size="13" font-weight="800" fill="#F8FAFC">ESP32 DevKit</text>
+  <text x="620" y="196" text-anchor="middle" font-size="10.5" fill="#94A3B8">Logika 3,3 V • Wi-Fi</text>
+
+  <!-- USB port at bottom of ESP32 -->
+  <rect x="596" y="574" width="48" height="22" rx="4" fill="#94A3B8"/>
+  <text x="620" y="589" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0F172A">USB</text>
+
+  <!-- ESP32 Left Pins (x=490) -->
+  <circle cx="490" cy="174" r="5" fill="#DC2626" stroke="#F8FAFC" stroke-width="1.2"/>
+  <text x="502" y="178" class="pin-lbl-w">5V / VIN</text>
+
+  <circle cx="490" cy="222" r="5" fill="#EA580C" stroke="#F8FAFC" stroke-width="1.2"/>
+  <text x="502" y="226" class="pin-lbl-w">3.3V</text>
+
+  <circle cx="490" cy="270" r="5" fill="#475569" stroke="#F8FAFC" stroke-width="1.2"/>
+  <text x="502" y="274" class="pin-lbl-w">GND</text>
+
+  <circle cx="490" cy="322" r="5" fill="#D97706" stroke="#F8FAFC" stroke-width="1.2"/>
+  <text x="502" y="326" class="pin-lbl-w">GPIO34 (ADC1)</text>
+
+  <circle cx="490" cy="374" r="5" fill="#7C3AED" stroke="#F8FAFC" stroke-width="1.2"/>
+  <text x="502" y="378" class="pin-lbl-w">GPIO35 (ADC1)</text>
+
+  <circle cx="490" cy="426" r="5" fill="#2563EB" stroke="#F8FAFC" stroke-width="1.2"/>
+  <text x="502" y="430" class="pin-lbl-w">GPIO4 (LED IR)</text>
+
+  <circle cx="490" cy="478" r="5" fill="#0D9488" stroke="#F8FAFC" stroke-width="1.2"/>
+  <text x="502" y="482" class="pin-lbl-w">GPIO21 (SDA)</text>
+
+  <circle cx="490" cy="530" r="5" fill="#0284C7" stroke="#F8FAFC" stroke-width="1.2"/>
+  <text x="502" y="534" class="pin-lbl-w">GPIO22 (SCL)</text>
+
+  <!-- ESP32 Right Pins (x=750) -->
+  <circle cx="750" cy="240" r="5" fill="#2563EB" stroke="#F8FAFC" stroke-width="1.2"/>
+  <text x="738" y="244" text-anchor="end" class="pin-lbl-w">GPIO18 (PWM)</text>
+
+  <circle cx="750" cy="348" r="5" fill="#9333EA" stroke="#F8FAFC" stroke-width="1.2"/>
+  <text x="738" y="352" text-anchor="end" class="pin-lbl-w">GPIO23 (Buzz)</text>
+
+  <circle cx="750" cy="456" r="5" fill="#16A34A" stroke="#F8FAFC" stroke-width="1.2"/>
+  <text x="738" y="460" text-anchor="end" class="pin-lbl-w">GPIO25 (LED H)</text>
+
+  <circle cx="750" cy="500" r="5" fill="#CA8A04" stroke="#F8FAFC" stroke-width="1.2"/>
+  <text x="738" y="504" text-anchor="end" class="pin-lbl-w">GPIO26 (LED K)</text>
+
+  <circle cx="750" cy="544" r="5" fill="#DC2626" stroke="#F8FAFC" stroke-width="1.2"/>
+  <text x="738" y="548" text-anchor="end" class="pin-lbl-w">GPIO27 (LED M)</text>
+
+  <circle cx="750" cy="576" r="5" fill="#475569" stroke="#F8FAFC" stroke-width="1.2"/>
+  <text x="738" y="580" text-anchor="end" class="pin-lbl-w">GND</text>
+
+  <!-- ================= RIGHT COLUMN: ACTUATORS & INDICATORS ================= -->
+
+  <!-- 1. MOSFET + KIPAS PWM -->
+  <rect x="926" y="88" width="286" height="206" rx="10" class="card"/>
+  <rect x="926" y="88" width="286" height="32" rx="10" fill="#EFF6FF"/>
+  <rect x="926" y="108" width="286" height="12" fill="#EFF6FF"/>
+  <line x1="926" y1="120" x2="1212" y2="120" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="938" y="109" class="card-hdr">Driver MOSFET + Kipas DC PWM</text>
+  <text x="938" y="138" class="card-sub">PWM 25 kHz 8-bit • Rail Eksternal 5V / 12V</text>
+
+  <!-- Kipas box inside card -->
+  <rect x="1098" y="150" width="102" height="94" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.3"/>
+  <circle cx="1149" cy="186" r="20" fill="#E2E8F0" stroke="#64748B" stroke-width="1.2"/>
+  <text x="1149" y="190" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0F172A">KIPAS</text>
+  <text x="1149" y="220" text-anchor="middle" font-size="9.5" fill="#475569">Dioda Flyback</text>
+  <text x="1149" y="233" text-anchor="middle" font-size="9.5" fill="#475569">1N4007</text>
+
+  <!-- MOSFET Pins (x=926) -->
+  <text x="938" y="170" class="pin-lbl">VIN (+5V/12V)</text>
+  <text x="938" y="244" class="pin-lbl">GATE (In PWM)</text>
+  <text x="938" y="274" class="pin-lbl">SOURCE → GND</text>
+  <circle cx="926" cy="166" r="4" fill="#DC2626"/>
+  <circle cx="926" cy="240" r="4" fill="#2563EB"/>
+  <circle cx="926" cy="270" r="4" fill="#1E293B"/>
+
+  <!-- Flyback / power connection lines inside card -->
+  <rect x="1032" y="192" width="46" height="24" rx="4" fill="#E2E8F0" stroke="#64748B" stroke-width="1.1"/>
+  <text x="1055" y="208" text-anchor="middle" font-size="9" font-weight="700" fill="#0F172A">MOSFET</text>
+  <path d="M 1028 166 L 1098 166" stroke="#DC2626" stroke-width="2" fill="none"/>
+  <path d="M 1028 240 L 1055 240 L 1055 216" stroke="#2563EB" stroke-width="1.8" fill="none"/>
+  <path d="M 1078 204 L 1098 204" stroke="#0284C7" stroke-width="2" fill="none"/>
+  <path d="M 1028 270 L 1068 270 L 1068 216" stroke="#1E293B" stroke-width="1.6" fill="none"/>
+
+  <!-- GPIO18 (750,240) -> R100 -> Gate (926,240) + 10k pull-down to GND bus (900) -->
+  <path d="M 750 240 L 774 240" stroke="#2563EB" stroke-width="2.4" fill="none"/>
+  <rect x="774" y="230" width="48" height="20" rx="4" class="comp-box"/>
+  <text x="798" y="244" text-anchor="middle" class="comp-txt">100 Ω</text>
+  <path d="M 822 240 L 926 240" stroke="#2563EB" stroke-width="2.4" fill="none"/>
+  <circle cx="848" cy="240" r="3" fill="#2563EB"/>
+  <path d="M 848 240 L 848 252" stroke="#1E293B" stroke-width="1.8" fill="none"/>
+  <rect x="824" y="252" width="48" height="17" rx="3" class="comp-box"/>
+  <text x="848" y="264" text-anchor="middle" class="comp-txt">10 kΩ</text>
+  <path d="M 848 269 L 848 274 L 900 274" stroke="#1E293B" stroke-width="1.8" fill="none"/>
+
+  <!-- Rail 5V label to MOSFET VIN -->
+  <path d="M 876 166 L 926 166" stroke="#DC2626" stroke-width="2.2" fill="none"/>
+  <rect x="814" y="156" width="66" height="20" rx="4" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/>
+  <text x="847" y="170" text-anchor="middle" font-size="10" font-weight="700" fill="#991B1B">+5V / +12V</text>
+
+  <!-- 2. BUZZER AKTIF -->
+  <rect x="926" y="314" width="286" height="94" rx="10" class="card"/>
+  <rect x="926" y="314" width="286" height="30" rx="10" fill="#FAF5FF"/>
+  <rect x="926" y="332" width="286" height="12" fill="#FAF5FF"/>
+  <line x1="926" y1="344" x2="1212" y2="344" stroke="#E9D5FF" stroke-width="1"/>
+  <text x="938" y="334" class="card-hdr">Buzzer Aktif (8 Pola Alarm)</text>
+
+  <text x="938" y="366" class="pin-lbl">VCC (+ Sinyal HIGH)</text>
+  <text x="938" y="394" class="pin-lbl">GND (-)</text>
+  <text x="1196" y="382" text-anchor="end" class="card-sub">Aktif 20 ms task</text>
+  <circle cx="926" cy="362" r="4" fill="#9333EA"/>
+  <circle cx="926" cy="390" r="4" fill="#1E293B"/>
+
+  <!-- GPIO23 (750,348) -> Buzzer (+) (926,362) -->
+  <path d="M 750 348 L 876 348 L 876 362 L 926 362" stroke="#9333EA" stroke-width="2.4" fill="none"/>
+
+  <!-- 3. 3x STATUS LEDs -->
+  <rect x="926" y="426" width="286" height="210" rx="10" class="card"/>
+  <rect x="926" y="426" width="286" height="30" rx="10" fill="#F0FDF4"/>
+  <rect x="926" y="444" width="286" height="12" fill="#F0FDF4"/>
+  <line x1="926" y1="456" x2="1212" y2="456" stroke="#BBF7D0" stroke-width="1"/>
+  <text x="938" y="446" class="card-hdr">LED Indikator Status FSM</text>
+  <text x="938" y="474" class="card-sub">Masing-masing via resistor seri 220 Ω</text>
+
+  <!-- LED Hijau -->
+  <circle cx="944" cy="498" r="8" fill="#22C55E" stroke="#15803D" stroke-width="1.5"/>
+  <text x="960" y="502" class="pin-lbl">Hijau — NORMAL</text>
+  <!-- LED Kuning -->
+  <circle cx="944" cy="534" r="8" fill="#FACC15" stroke="#A16207" stroke-width="1.5"/>
+  <text x="960" y="538" class="pin-lbl">Kuning — WASPADA / FAILSAFE</text>
+  <!-- LED Merah -->
+  <circle cx="944" cy="570" r="8" fill="#EF4444" stroke="#B91C1C" stroke-width="1.5"/>
+  <text x="960" y="574" class="pin-lbl">Merah — BAHAYA / FAILSAFE</text>
+  <!-- LED Common GND -->
+  <text x="938" y="616" class="pin-lbl">Katoda LED → GND Bersama</text>
+  <circle cx="926" cy="498" r="4" fill="#16A34A"/>
+  <circle cx="926" cy="534" r="4" fill="#CA8A04"/>
+  <circle cx="926" cy="570" r="4" fill="#DC2626"/>
+  <circle cx="926" cy="612" r="4" fill="#1E293B"/>
+
+  <!-- GPIO25 (750,456) -> R220 -> LED Hijau (926,498) -->
+  <path d="M 750 456 L 786 456 L 786 498 L 814 498" stroke="#16A34A" stroke-width="2.2" fill="none"/>
+  <rect x="814" y="489" width="46" height="17" rx="3" class="comp-box"/>
+  <text x="837" y="501" text-anchor="middle" class="comp-txt">220 Ω</text>
+  <path d="M 860 498 L 926 498" stroke="#16A34A" stroke-width="2.2" fill="none"/>
+
+  <!-- GPIO26 (750,500) -> R220 -> LED Kuning (926,534) -->
+  <path d="M 750 500 L 774 500 L 774 534 L 814 534" stroke="#CA8A04" stroke-width="2.2" fill="none"/>
+  <rect x="814" y="525" width="46" height="17" rx="3" class="comp-box"/>
+  <text x="837" y="537" text-anchor="middle" class="comp-txt">220 Ω</text>
+  <path d="M 860 534 L 926 534" stroke="#CA8A04" stroke-width="2.2" fill="none"/>
+
+  <!-- GPIO27 (750,544) -> R220 -> LED Merah (926,570) -->
+  <path d="M 750 544 L 762 544 L 762 570 L 814 570" stroke="#DC2626" stroke-width="2.2" fill="none"/>
+  <rect x="814" y="561" width="46" height="17" rx="3" class="comp-box"/>
+  <text x="837" y="573" text-anchor="middle" class="comp-txt">220 Ω</text>
+  <path d="M 860 570 L 926 570" stroke="#DC2626" stroke-width="2.2" fill="none"/>
+
+  <!-- Right Side Common GND Bus (x=900) connected to ESP32 GND (750,576) -->
+  <path d="M 750 576 L 758 576 L 758 612 L 926 612" stroke="#1E293B" stroke-width="2.2" fill="none"/>
+  <path d="M 900 270 L 900 612" stroke="#1E293B" stroke-width="2.2" fill="none"/>
+  <path d="M 900 270 L 926 270" stroke="#1E293B" stroke-width="2.2" fill="none"/>
+  <path d="M 900 390 L 926 390" stroke="#1E293B" stroke-width="2.2" fill="none"/>
+  <circle cx="900" cy="274" r="3.5" fill="#1E293B"/>
+  <circle cx="900" cy="390" r="3.5" fill="#1E293B"/>
+  <circle cx="900" cy="612" r="3.5" fill="#1E293B"/>
+
+  <!-- ================= BOTTOM CALLOUTS ================= -->
+  <!-- Safety Box -->
+  <rect x="28" y="658" width="690" height="98" rx="10" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5"/>
+  <text x="44" y="681" class="warn-title">PERINGATAN KEAMANAN &amp; ADC ESP32 (MAKS. 3,3 V)</text>
+  <text x="44" y="702" class="warn-txt">1. Sensor Sharp Vo dan MQ-135 AO berlevel 5V — wajib melewati pembagi tegangan 10 kΩ / 20 kΩ (V_adc = V_out × 2/3).</text>
+  <text x="44" y="721" class="warn-txt">2. Gunakan GPIO34 &amp; GPIO35 (ADC1) — jangan pindah ke pin ADC2 karena tidak bisa dibaca saat Wi-Fi aktif.</text>
+  <text x="44" y="740" class="warn-txt">3. Pastikan semua jalur GND (ESP32, catu daya 5V/12V kipas, sensor, MOSFET Source, dan RTC) terhubung bersama.</text>
+
+  <!-- Legend Box -->
+  <rect x="736" y="658" width="476" height="98" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <text x="752" y="681" class="leg-title">LEGENDA WARNA KABEL</text>
+
+  <line x1="752" y1="700" x2="782" y2="700" stroke="#DC2626" stroke-width="3"/>
+  <text x="790" y="704" class="leg-txt">Daya +5V / LED Merah</text>
+
+  <line x1="752" y1="723" x2="782" y2="723" stroke="#EA580C" stroke-width="3"/>
+  <text x="790" y="727" class="leg-txt">Daya +3,3V (RTC)</text>
+
+  <line x1="752" y1="744" x2="782" y2="744" stroke="#1E293B" stroke-width="3"/>
+  <text x="790" y="748" class="leg-txt">Ground (GND) Bersama</text>
+
+  <line x1="964" y1="700" x2="994" y2="700" stroke="#D97706" stroke-width="3"/>
+  <text x="1002" y="704" class="leg-txt">Analog Debu (GPIO34)</text>
+
+  <line x1="964" y1="723" x2="994" y2="723" stroke="#7C3AED" stroke-width="3"/>
+  <text x="1002" y="727" class="leg-txt">Analog Gas / Buzzer</text>
+
+  <line x1="964" y1="744" x2="994" y2="744" stroke="#0D9488" stroke-width="3"/>
+  <text x="1002" y="748" class="leg-txt">PWM / Trigger / I2C RTC</text>
+</svg>
