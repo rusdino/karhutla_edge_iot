@@ -106,7 +106,8 @@ mod sensors {
         Blocking,
     };
 
-    const DIV_RATIO: f32 = 1.5;
+    const DUST_DIV_RATIO: f32 = 2.5;
+    const MQ_DIV_RATIO: f32 = 3.0;
     const DUST_PULSES: usize = 8;
     const MQ_SAMPLES: u32 = 16;
 
@@ -136,11 +137,11 @@ mod sensors {
         pub async fn read_dust_volts(&mut self) -> f32 {
             let mut s = [0u16; DUST_PULSES];
             for v in s.iter_mut() {
-                self.ir_led.set_low();
+                self.ir_led.set_high();
                 self.delay.delay_micros(280);
                 *v = nb::block!(self.adc1.read_oneshot(&mut self.pin_dust)).unwrap_or(0);
                 self.delay.delay_micros(40);
-                self.ir_led.set_high();
+                self.ir_led.set_low();
                 Timer::after_micros(9680).await;
             }
             for i in 1..DUST_PULSES {
@@ -151,7 +152,7 @@ mod sensors {
                 }
             }
             let sum: u32 = s[1..DUST_PULSES - 1].iter().map(|&x| x as u32).sum();
-            (sum as f32 / (DUST_PULSES - 2) as f32) / 1000.0 * DIV_RATIO
+            (sum as f32 / (DUST_PULSES - 2) as f32) / 1000.0 * DUST_DIV_RATIO
         }
 
         pub async fn read_mq_volts(&mut self) -> f32 {
@@ -160,7 +161,7 @@ mod sensors {
                 sum += nb::block!(self.adc1.read_oneshot(&mut self.pin_mq)).unwrap_or(0) as u32;
                 Timer::after_millis(1).await;
             }
-            (sum as f32 / MQ_SAMPLES as f32) / 1000.0 * DIV_RATIO
+            (sum as f32 / MQ_SAMPLES as f32) / 1000.0 * MQ_DIV_RATIO
         }
     }
 }
