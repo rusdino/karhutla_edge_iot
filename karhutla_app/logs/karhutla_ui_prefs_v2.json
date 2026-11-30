@@ -1,0 +1,1 @@
+{"theme":"dark","preset":"demo","layers":{"fi":true,"pm":true,"forecast":true,"thresholds":true,"pm_true":false,"pm_raw":false,"gas_ppm":false,"g_scaled":false,"voltages":false},"view_mode":"auto","window_sec":300,"zoom_y":false,"single_key_shortcuts":true,"cmd_target":"auto","autoscroll_mqtt":true}
