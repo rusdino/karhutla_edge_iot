@@ -7,12 +7,12 @@ use crate::state::{
 };
 use crate::transport::{
     apply_dom_theme, clear_esp_logs, control_sim, download_verified_file, fetch_esp_log_status,
-    fetch_state, save_connection_prefs, save_prefs, send_cmd, sleep_ms, sync_esp_logs,
+    fetch_state, save_connection_prefs, save_prefs, send_cmd, send_tuning, sleep_ms, sync_esp_logs,
     timestamp_suffix, trigger_browser_download, trigger_svg_to_png_export, BackendTarget,
     ConnectionPrefs,
 };
 use dioxus::prelude::*;
-use karhutla_protocol::SimControlRequest;
+use karhutla_protocol::{SimControlRequest, TuningRequest};
 
 pub fn persist_prefs(state: &Signal<AppState>) {
     let prefs = state.read().to_prefs();
@@ -69,6 +69,43 @@ pub fn reload_snapshot(
                 if !silent {
                     s.push_toast("Gagal memuat status dari server.", "danger", None, None);
                 }
+            }
+        }
+    });
+}
+
+pub fn dispatch_tuning(
+    mut state: Signal<AppState>,
+    target: Signal<BackendTarget>,
+    req: TuningRequest,
+    ok_toast: Option<String>,
+) {
+    let tgt = target.read().clone();
+    state.write().tuning_busy = true;
+    spawn(async move {
+        let res = send_tuning(&tgt, req).await;
+        let mut s = state.write();
+        s.tuning_busy = false;
+        match res {
+            Ok(resp) => {
+                s.apply_tuning_state(resp.tuning);
+                if resp.ok {
+                    s.tuning_dirty = false;
+                    if let Some(msg) = ok_toast {
+                        s.push_toast(msg, "ok", None, None);
+                    }
+                } else {
+                    s.push_toast(
+                        resp.reason
+                            .unwrap_or_else(|| "Perintah tuning ditolak.".to_string()),
+                        "danger",
+                        None,
+                        None,
+                    );
+                }
+            }
+            Err(e) => {
+                s.push_toast(format!("Perintah tuning gagal: {e}"), "danger", None, None);
             }
         }
     });

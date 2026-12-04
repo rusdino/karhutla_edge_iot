@@ -5,7 +5,8 @@ use futures_util::StreamExt;
 #[cfg_attr(feature = "web", allow(unused_imports))]
 use karhutla_protocol::{
     CmdPaths, CmdRequest, CmdResponse, EspLogClearResponse, EspLogStatus, EspLogSyncResponse,
-    ServerEvent, SimControlRequest, SimControlResponse, StateSnapshot,
+    ServerEvent, SimControlRequest, SimControlResponse, StateSnapshot, TuningRequest,
+    TuningResponse,
 };
 use serde::{Deserialize, Serialize};
 
@@ -567,6 +568,117 @@ pub async fn control_sim(
                 return Err(format!("HTTP {}", resp.status().as_u16()));
             }
             resp.json::<SimControlResponse>()
+                .await
+                .map_err(|e| format!("Respon tidak valid: {e}"))
+        };
+        #[cfg(feature = "desktop")]
+        {
+            run_on_host_rt(fut).await
+        }
+        #[cfg(feature = "mobile")]
+        {
+            fut.await
+        }
+    }
+}
+
+pub async fn send_tuning(
+    target: &BackendTarget,
+    req: TuningRequest,
+) -> Result<TuningResponse, String> {
+    if let BackendTarget::DirectMqtt { host, port } = target {
+        let action = req.action.trim().to_ascii_lowercase();
+        let payload = karhutla_protocol::TuningParamsDto::format_cfg_payload(
+            &action,
+            req.params.map(|p| p.clamped()),
+        );
+        let tuning_now = crate::state::AppState::default().tuning;
+        let Some(payload) = payload else {
+            return Ok(TuningResponse {
+                ok: false,
+                reason: Some("Aksi tuning tidak valid atau parameter hilang.".to_string()),
+                tuning: tuning_now,
+            });
+        };
+        #[cfg(feature = "web")]
+        {
+            let _ = (host, port, payload);
+            return Err("Mode Direct MQTT (:6669) tidak didukung di browser WebAssembly.".to_string());
+        }
+        #[cfg(any(feature = "desktop", feature = "mobile"))]
+        {
+            let h = host.clone();
+            let p = *port;
+            let fut = async move {
+                crate::direct_mqtt::publish_direct_topic(
+                    &h,
+                    p,
+                    karhutla_protocol::topics::T_CFG_SET,
+                    &payload,
+                )
+                .await
+            };
+            #[cfg(feature = "desktop")]
+            let res = run_on_host_rt(fut).await;
+            #[cfg(feature = "mobile")]
+            let res = fut.await;
+            return Ok(match res {
+                // Optimistic: the authoritative state arrives via retained karhutla/cfg/state.
+                Ok(()) => TuningResponse { ok: true, reason: None, tuning: tuning_now },
+                Err(reason) => TuningResponse { ok: false, reason: Some(reason), tuning: tuning_now },
+            });
+        }
+    }
+
+    #[cfg(feature = "desktop")]
+    if matches!(target, BackendTarget::Embedded) {
+        let host = init_embedded_host();
+        let engine = host.engine.clone();
+        return run_on_host_rt(async move {
+            Ok(match engine.apply_tuning(req).await {
+                Ok(tuning) => TuningResponse { ok: true, reason: None, tuning },
+                Err(reason) => TuningResponse {
+                    ok: false,
+                    reason: Some(reason),
+                    tuning: engine.get_state_snapshot().tuning,
+                },
+            })
+        })
+        .await;
+    }
+
+    #[cfg(feature = "web")]
+    {
+        let url = target.api_url("/api/tuning");
+        let resp = gloo_net::http::Request::post(&url)
+            .json(&req)
+            .map_err(|e| format!("Gagal serialize permintaan: {e}"))?
+            .send()
+            .await
+            .map_err(|e| format!("Koneksi terputus: {e}"))?;
+        if !resp.ok() {
+            return Err(format!("HTTP {}", resp.status()));
+        }
+        resp.json::<TuningResponse>()
+            .await
+            .map_err(|e| format!("Respon tidak valid: {e}"))
+    }
+
+    #[cfg(any(feature = "desktop", feature = "mobile"))]
+    {
+        let url = target.api_url("/api/tuning");
+        let client = reqwest::Client::new();
+        let fut = async move {
+            let resp = client
+                .post(&url)
+                .json(&req)
+                .send()
+                .await
+                .map_err(|e| format!("Koneksi terputus: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("HTTP {}", resp.status().as_u16()));
+            }
+            resp.json::<TuningResponse>()
                 .await
                 .map_err(|e| format!("Respon tidak valid: {e}"))
         };

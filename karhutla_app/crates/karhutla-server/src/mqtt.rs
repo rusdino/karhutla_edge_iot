@@ -153,6 +153,22 @@ pub fn is_port_open(host: &str, port: u16) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(350)).is_ok()
 }
 
+fn resolve_broker_config_path(port: u16, start_dir: &Path) -> Option<std::path::PathBuf> {
+    for dir in start_dir.ancestors().take(7) {
+        let p = dir.join("mosquitto.conf");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let tmp = std::env::temp_dir().join(format!("karhutla_mosquitto_{port}.conf"));
+    std::fs::write(
+        &tmp,
+        format!("listener {port} 0.0.0.0\nallow_anonymous true\n"),
+    )
+    .ok()?;
+    Some(tmp)
+}
+
 pub fn ensure_local_broker(host: &str, port: u16) -> Option<Child> {
     if is_port_open(host, port) {
         return None;
@@ -164,11 +180,9 @@ pub fn ensure_local_broker(host: &str, port: u16) -> Option<Child> {
     if check_host != "127.0.0.1" && check_host != "::1" {
         return None;
     }
-    let conf_candidates = ["mosquitto.conf", "../mosquitto.conf"];
-    let conf = conf_candidates
-        .iter()
-        .find(|p| Path::new(p).exists())
-        .copied();
+    let conf = std::env::current_dir()
+        .ok()
+        .and_then(|d| resolve_broker_config_path(port, &d));
     let mut cmd = Command::new("mosquitto");
     if let Some(c) = conf {
         cmd.arg("-c").arg(c);
@@ -241,5 +255,35 @@ where
         client,
         client_id,
         broker_proc,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_conf_three_levels_up() {
+        let root = std::env::temp_dir().join(format!("karhutla_t1_{}", std::process::id()));
+        let start = root.join("a").join("b").join("c");
+        std::fs::create_dir_all(&start).unwrap();
+        let conf = root.join("a").join("mosquitto.conf");
+        std::fs::write(&conf, "x").unwrap();
+        let got = resolve_broker_config_path(1, &start);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(got, Some(conf));
+    }
+
+    #[test]
+    fn fallback_conf_binds_lan() {
+        let root = std::env::temp_dir().join(format!("karhutla_t2_{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let port = 40000 + (std::process::id() % 20000) as u16;
+        let got = resolve_broker_config_path(port, &root).expect("path");
+        let text = std::fs::read_to_string(&got).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&got);
+        assert!(text.contains(&format!("listener {port} 0.0.0.0")));
+        assert!(text.contains("allow_anonymous true"));
     }
 }

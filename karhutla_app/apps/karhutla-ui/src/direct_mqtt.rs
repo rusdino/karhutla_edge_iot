@@ -133,6 +133,13 @@ impl DirectMqttParser {
             });
         }
 
+        if topic == topics::T_CFG_STATE {
+            if let Some(tuning) = karhutla_protocol::parse_cfg_state(payload) {
+                events.push(ServerEvent::Tuning { tuning });
+            }
+            return events;
+        }
+
         if topic == topics::T_STATUS {
             let status_clean = payload.trim().to_ascii_lowercase();
             let is_online = status_clean == "online" || status_clean.contains("\"online\"");
@@ -421,6 +428,7 @@ pub fn default_direct_snapshot(host: &str, port: u16) -> StateSnapshot {
             bahaya: 150.0,
             horizon_s: 60.0,
         },
+        tuning: karhutla_protocol::TuningState::default(),
     }
 }
 
@@ -650,10 +658,20 @@ mod native_mqtt {
     }
 
     pub async fn publish_direct_cmd(host: &str, port: u16, cmd: &str) -> Result<(), String> {
+        publish_direct_topic(host, port, topics::T_CMD, cmd).await
+    }
+
+    pub async fn publish_direct_topic(
+        host: &str,
+        port: u16,
+        topic: &str,
+        payload: &str,
+    ) -> Result<(), String> {
+        let cmd = payload;
         if let Some(client) = get_active_client(host, port) {
             if let Ok(Ok(())) = tokio::time::timeout(
                 Duration::from_secs(5),
-                client.publish(topics::T_CMD, QoS::AtLeastOnce, false, cmd.as_bytes()),
+                client.publish(topic, QoS::AtLeastOnce, false, cmd.as_bytes()),
             )
             .await
             {
@@ -670,7 +688,7 @@ mod native_mqtt {
                     Ok(Event::Incoming(Packet::ConnAck(_))) => {
                         if !published {
                             client
-                                .publish(topics::T_CMD, QoS::AtLeastOnce, false, cmd.as_bytes())
+                                .publish(topic, QoS::AtLeastOnce, false, cmd.as_bytes())
                                 .await
                                 .map_err(|e| format!("Gagal kirim perintah MQTT: {e}"))?;
                             published = true;
@@ -695,7 +713,7 @@ mod native_mqtt {
 }
 
 #[cfg(any(feature = "desktop", feature = "mobile"))]
-pub use native_mqtt::{publish_direct_cmd, run_direct_mqtt_client};
+pub use native_mqtt::{publish_direct_cmd, publish_direct_topic, run_direct_mqtt_client};
 
 // =========================================================================
 // Unit & Live Local Mosquitto Roundtrip Tests
@@ -704,6 +722,28 @@ pub use native_mqtt::{publish_direct_cmd, run_direct_mqtt_client};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_direct_mqtt_parses_cfg_state() {
+        let mut p = DirectMqttParser::new("127.0.0.1", 6669);
+        let evs = p.ingest(
+            topics::T_CFG_STATE,
+            r#"{"mode":"TUNING","saved":false,"kf_q":0.15,"kf_r":49.0,"lead_s":7.0,"w_gas":0.75,"err":"boom"}"#,
+            1.0,
+        );
+        let t = evs
+            .iter()
+            .find_map(|e| match e {
+                ServerEvent::Tuning { tuning } => Some(tuning.clone()),
+                _ => None,
+            })
+            .expect("tuning event");
+        assert_eq!(t.mode, karhutla_protocol::TuningMode::Tuning);
+        assert!(!t.saved);
+        assert_eq!(t.source, "esp32");
+        assert_eq!(t.last_error.as_deref(), Some("boom"));
+        assert_eq!(t.params.kf_r, 49.0);
+    }
 
     #[test]
     fn test_direct_mqtt_parser_telemetry_heartbeat_and_stale() {

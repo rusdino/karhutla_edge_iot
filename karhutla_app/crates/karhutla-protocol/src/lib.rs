@@ -21,6 +21,8 @@ pub mod topics {
     pub const T_LOG_META: &str = "karhutla/log/meta";
     pub const T_LOG_CHUNK: &str = "karhutla/log/chunk";
     pub const T_LOG_ACK: &str = "karhutla/log/ack";
+    pub const T_CFG_SET: &str = "karhutla/cfg/set";
+    pub const T_CFG_STATE: &str = "karhutla/cfg/state";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -348,6 +350,8 @@ pub struct StateSnapshot {
     pub mqtt_logs: Vec<String>,
     pub sim: SimStatus,
     pub thresholds: Thresholds,
+    #[serde(default)]
+    pub tuning: TuningState,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -454,6 +458,161 @@ pub enum ServerEvent {
         broker_connected: bool,
         node_status: String,
     },
+    Tuning {
+        tuning: TuningState,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum TuningMode {
+    #[default]
+    Fixed,
+    Tuning,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TuningParamsDto {
+    pub kf_q: f64,
+    pub kf_r: f64,
+    pub lead_s: f64,
+    pub w_gas: f64,
+}
+
+impl TuningParamsDto {
+    pub const fn factory_default() -> Self {
+        Self { kf_q: 0.25, kf_r: 36.0, lead_s: 15.0, w_gas: 0.30 }
+    }
+
+    pub const fn recommended_riil() -> Self {
+        Self { kf_q: 0.15, kf_r: 49.0, lead_s: 7.0, w_gas: 0.75 }
+    }
+
+    pub fn format_cfg_payload(action: &str, params: Option<TuningParamsDto>) -> Option<String> {
+        format_cfg_payload(action, params)
+    }
+
+    pub fn clamped(self) -> Self {
+        let d = Self::factory_default();
+        let f = |x: f64, dv: f64, lo: f64, hi: f64| {
+            if x.is_finite() { x.clamp(lo, hi) } else { dv }
+        };
+        Self {
+            kf_q: f(self.kf_q, d.kf_q, 0.01, 2.0),
+            kf_r: f(self.kf_r, d.kf_r, 4.0, 200.0),
+            lead_s: f(self.lead_s, d.lead_s, 0.0, 20.0),
+            w_gas: f(self.w_gas, d.w_gas, 0.0, 1.50),
+        }
+    }
+}
+
+impl Default for TuningParamsDto {
+    fn default() -> Self {
+        Self::factory_default()
+    }
+}
+
+/// Build the `karhutla/cfg/set` wire payload for an action.
+pub fn format_cfg_payload(action: &str, params: Option<TuningParamsDto>) -> Option<String> {
+    let fmt = |tag: &str, p: TuningParamsDto| {
+        format!("{tag}:{:.3},{:.2},{:.2},{:.3}", p.kf_q, p.kf_r, p.lead_s, p.w_gas)
+    };
+    match action {
+        "unlock" => Some("UNLOCK".to_string()),
+        "revert" => Some("REVERT".to_string()),
+        "reset" => Some("RESET".to_string()),
+        "tune" => params.map(|p| fmt("TUNE", p)),
+        "commit" => params.map(|p| fmt("COMMIT", p)),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TuningState {
+    pub mode: TuningMode,
+    pub saved: bool,
+    pub params: TuningParamsDto,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+}
+
+impl Default for TuningState {
+    fn default() -> Self {
+        Self {
+            mode: TuningMode::Fixed,
+            saved: false,
+            params: TuningParamsDto::factory_default(),
+            source: "default".to_string(),
+            last_error: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TuningRequest {
+    pub action: String,
+    #[serde(default)]
+    pub params: Option<TuningParamsDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TuningResponse {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub tuning: TuningState,
+}
+
+/// Parse ESP32 `karhutla/cfg/state` JSON into a `TuningState` (source = "esp32").
+pub fn parse_cfg_state(payload: &str) -> Option<TuningState> {
+    let v: Value = serde_json::from_str(payload).ok()?;
+    let mode = match v.get("mode").and_then(Value::as_str) {
+        Some(m) if m.eq_ignore_ascii_case("TUNING") => TuningMode::Tuning,
+        _ => TuningMode::Fixed,
+    };
+    let d = TuningParamsDto::factory_default();
+    let g = |k: &str, dv: f64| v.get(k).and_then(Value::as_f64).unwrap_or(dv);
+    let params = TuningParamsDto {
+        kf_q: g("kf_q", d.kf_q),
+        kf_r: g("kf_r", d.kf_r),
+        lead_s: g("lead_s", d.lead_s),
+        w_gas: g("w_gas", d.w_gas),
+    }
+    .clamped();
+    Some(TuningState {
+        mode,
+        saved: v.get("saved").and_then(Value::as_bool).unwrap_or(false),
+        params,
+        source: "esp32".to_string(),
+        last_error: v.get("err").and_then(Value::as_str).map(str::to_string),
+    })
+}
+
+#[cfg(test)]
+mod tuning_tests {
+    use super::*;
+
+    #[test]
+    fn clamp_and_format() {
+        let p = TuningParamsDto { kf_q: 99.0, kf_r: 0.0, lead_s: -3.0, w_gas: f64::NAN }.clamped();
+        assert_eq!(p, TuningParamsDto { kf_q: 2.0, kf_r: 4.0, lead_s: 0.0, w_gas: 0.30 });
+        let r = TuningParamsDto::recommended_riil();
+        assert_eq!(format_cfg_payload("tune", Some(r)).unwrap(), "TUNE:0.150,49.00,7.00,0.750");
+        assert_eq!(format_cfg_payload("commit", Some(r)).unwrap(), "COMMIT:0.150,49.00,7.00,0.750");
+        assert_eq!(format_cfg_payload("unlock", None).unwrap(), "UNLOCK");
+        assert_eq!(format_cfg_payload("tune", None), None);
+        assert_eq!(format_cfg_payload("bogus", None), None);
+    }
+
+    #[test]
+    fn cfg_state_parse() {
+        let t = parse_cfg_state(r#"{"mode":"TUNING","saved":false,"kf_q":0.15,"kf_r":49.0,"lead_s":7.0,"w_gas":0.75,"err":"x"}"#).unwrap();
+        assert_eq!(t.mode, TuningMode::Tuning);
+        assert_eq!(t.last_error.as_deref(), Some("x"));
+        assert_eq!(t.params, TuningParamsDto::recommended_riil());
+    }
 }
 
 /// Generates an importable `IoT MQTT Panel` JSON configuration matching `dashboard.py`.

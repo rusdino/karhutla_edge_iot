@@ -345,6 +345,10 @@ pub struct AppState {
     pub esp: EspStatus,
     pub esp_last_rx_ms: Option<f64>,
     pub esp_log: EspLogStatus,
+    pub tuning: karhutla_protocol::TuningState,
+    pub tuning_draft: karhutla_protocol::TuningParamsDto,
+    pub tuning_dirty: bool,
+    pub tuning_busy: bool,
     pub mobile: MobileInfo,
     pub mqtt_logs: Vec<String>,
     pub total_logs: usize,
@@ -422,6 +426,10 @@ impl Default for AppState {
             },
             esp_last_rx_ms: None,
             esp_log: EspLogStatus::default(),
+            tuning: karhutla_protocol::TuningState::default(),
+            tuning_draft: karhutla_protocol::TuningParamsDto::factory_default(),
+            tuning_dirty: false,
+            tuning_busy: false,
             mobile: MobileInfo {
                 lan_ip: "127.0.0.1".to_string(),
                 ip_is_fallback: true,
@@ -751,8 +759,17 @@ impl AppState {
         self.sim = sim;
     }
 
+    pub fn apply_tuning_state(&mut self, tuning: karhutla_protocol::TuningState) {
+        self.tuning = tuning.clone();
+        if !self.tuning_dirty || tuning.mode == karhutla_protocol::TuningMode::Fixed {
+            self.tuning_draft = tuning.params;
+            self.tuning_dirty = false;
+        }
+    }
+
     pub fn apply_snapshot(&mut self, snap: StateSnapshot, is_reconnect: bool) {
         self.boot_error = false;
+        self.apply_tuning_state(snap.tuning.clone());
         self.sitl_history = snap.sources.sitl.history;
         self.sitl_latest = snap.sources.sitl.latest;
         self.esp_history = snap.sources.esp32.history;
@@ -910,6 +927,7 @@ impl AppState {
                     self.sim.has_sitl || self.sim.has_hils_ref || broker_connected;
                 self.sim.node_status = node_status;
             }
+            ServerEvent::Tuning { tuning } => self.apply_tuning_state(tuning),
         }
     }
 

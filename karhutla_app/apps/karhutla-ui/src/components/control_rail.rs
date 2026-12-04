@@ -1,5 +1,5 @@
 use crate::actions::{
-    direct_stop_sim, dispatch_sim, on_click_start_sim, persist_prefs, request_actuator_cmd,
+    direct_stop_sim, dispatch_sim, dispatch_tuning, on_click_start_sim, persist_prefs, request_actuator_cmd,
     sync_and_download_esp_log, toggle_pause_resume, trigger_verified_export,
 };
 use crate::components::icons::{
@@ -11,7 +11,7 @@ use crate::state::{
 };
 use crate::transport::BackendTarget;
 use dioxus::prelude::*;
-use karhutla_protocol::SimControlRequest;
+use karhutla_protocol::{SimControlRequest, TuningMode, TuningParamsDto, TuningRequest};
 
 #[component]
 pub fn ControlRail() -> Element {
@@ -146,6 +146,13 @@ pub fn ControlRail() -> Element {
             s.mobile.lan_ip, s.mobile.broker_port
         )
     };
+    let tuning_mode = s.tuning.mode;
+    let tuning_saved = s.tuning.saved;
+    let tuning_err = s.tuning.last_error.clone();
+    let tuning_draft = s.tuning_draft;
+    let tuning_busy = s.tuning_busy;
+    let tuning_esp_online = s.esp.online;
+    let is_fixed = tuning_mode == TuningMode::Fixed;
     drop(s);
 
     let is_pressed = |cmd: &str| {
@@ -541,6 +548,194 @@ pub fn ControlRail() -> Element {
                                 });
                             },
                             "Kosongkan Memori ESP32"
+                        }
+                    }
+                }
+            }
+
+            // 3b. KALMAN & BOBOT FUSI (RAM tuning / Flash fixed)
+            details { id: "drawer-tuning", class: "panel-card drawer-card",
+                summary {
+                    span { "Kalman & Bobot Fusi" }
+                    span { class: "summary-trail",
+                        if is_fixed && tuning_saved {
+                            span { class: "pill-badge", "FIXED (Flash)" }
+                        } else if is_fixed {
+                            span { class: "pill-badge", "FIXED (Default)" }
+                        } else {
+                            span { class: "pill-badge", "data-tone": "warn", "TUNING (RAM)" }
+                        }
+                        IcoChevron {}
+                    }
+                }
+                div { class: "drawer-body",
+                    div { class: "tuning-meta",
+                        if tuning_esp_online {
+                            "Target: ESP32 (Live) + Simulator"
+                        } else {
+                            "Target: Simulator SITL (RAM saja — hubungkan ESP32 untuk simpan ke Flash)"
+                        }
+                    }
+                    if let Some(err) = tuning_err.clone() {
+                        div { class: "brand-sub tuning-err", "{err}" }
+                    }
+                    if !is_fixed {
+                        div { class: "brand-sub",
+                            "Perubahan aktif di RAM (hilang jika ESP32 restart sampai disimpan ke Flash)"
+                        }
+                    }
+                    div { class: "tuning-sliders",
+                        div { class: "tuning-row",
+                            div { class: "tuning-row-head",
+                                span { "Respons Kalman (KF_Q)" }
+                                span { class: "tuning-val", {format!("{:.2}", tuning_draft.kf_q)} }
+                            }
+                            input {
+                                r#type: "range", min: "0.01", max: "2.00", step: "0.01",
+                                value: "{tuning_draft.kf_q}",
+                                disabled: is_fixed || tuning_busy,
+                                oninput: move |e| {
+                                    if let Ok(v) = e.value().parse::<f64>() {
+                                        let mut w = state.write();
+                                        w.tuning_draft.kf_q = v;
+                                        w.tuning_dirty = true;
+                                    }
+                                },
+                                onchange: move |_| {
+                                    let p = state.read().tuning_draft;
+                                    dispatch_tuning(state, target, TuningRequest { action: "tune".into(), params: Some(p) }, None);
+                                },
+                            }
+                        }
+                        div { class: "tuning-row",
+                            div { class: "tuning-row-head",
+                                span { "Redaman Noise Debu (KF_R)" }
+                                span { class: "tuning-val", {format!("{:.0}", tuning_draft.kf_r)} }
+                            }
+                            input {
+                                r#type: "range", min: "4", max: "200", step: "1",
+                                value: "{tuning_draft.kf_r}",
+                                disabled: is_fixed || tuning_busy,
+                                oninput: move |e| {
+                                    if let Ok(v) = e.value().parse::<f64>() {
+                                        let mut w = state.write();
+                                        w.tuning_draft.kf_r = v;
+                                        w.tuning_dirty = true;
+                                    }
+                                },
+                                onchange: move |_| {
+                                    let p = state.read().tuning_draft;
+                                    dispatch_tuning(state, target, TuningRequest { action: "tune".into(), params: Some(p) }, None);
+                                },
+                            }
+                        }
+                        div { class: "tuning-row",
+                            div { class: "tuning-row-head",
+                                span { "Prediksi Laju Asap (LEAD_S)" }
+                                span { class: "tuning-val", {format!("{:.1} dtk", tuning_draft.lead_s)} }
+                            }
+                            input {
+                                r#type: "range", min: "0", max: "20", step: "0.5",
+                                value: "{tuning_draft.lead_s}",
+                                disabled: is_fixed || tuning_busy,
+                                oninput: move |e| {
+                                    if let Ok(v) = e.value().parse::<f64>() {
+                                        let mut w = state.write();
+                                        w.tuning_draft.lead_s = v;
+                                        w.tuning_dirty = true;
+                                    }
+                                },
+                                onchange: move |_| {
+                                    let p = state.read().tuning_draft;
+                                    dispatch_tuning(state, target, TuningRequest { action: "tune".into(), params: Some(p) }, None);
+                                },
+                            }
+                        }
+                        div { class: "tuning-row",
+                            div { class: "tuning-row-head",
+                                span { "Bobot Sensor Gas (W_GAS)" }
+                                span { class: "tuning-val", {format!("{:.2}", tuning_draft.w_gas)} }
+                            }
+                            input {
+                                r#type: "range", min: "0", max: "1.50", step: "0.05",
+                                value: "{tuning_draft.w_gas}",
+                                disabled: is_fixed || tuning_busy,
+                                oninput: move |e| {
+                                    if let Ok(v) = e.value().parse::<f64>() {
+                                        let mut w = state.write();
+                                        w.tuning_draft.w_gas = v;
+                                        w.tuning_dirty = true;
+                                    }
+                                },
+                                onchange: move |_| {
+                                    let p = state.read().tuning_draft;
+                                    dispatch_tuning(state, target, TuningRequest { action: "tune".into(), params: Some(p) }, None);
+                                },
+                            }
+                        }
+                    }
+                    div { class: "tuning-actions",
+                        if is_fixed {
+                            button {
+                                r#type: "button", class: "cmd-btn",
+                                disabled: tuning_busy,
+                                onclick: move |_| dispatch_tuning(state, target, TuningRequest { action: "unlock".into(), params: None }, Some("Mode Tuning (RAM) aktif.".to_string())),
+                                "Buka Mode Tuning (RAM)"
+                            }
+                            button {
+                                r#type: "button", class: "cmd-btn", "data-variant": "danger",
+                                disabled: !tuning_esp_online || tuning_busy,
+                                onclick: move |_| dispatch_tuning(state, target, TuningRequest { action: "reset".into(), params: None }, Some("Flash direset ke default pabrik.".to_string())),
+                                "Reset Flash"
+                            }
+                        } else {
+                            button {
+                                r#type: "button", class: "cmd-btn btn-primary",
+                                disabled: !tuning_esp_online || tuning_busy,
+                                onclick: move |_| {
+                                    let p = state.read().tuning_draft;
+                                    dispatch_tuning(state, target, TuningRequest { action: "commit".into(), params: Some(p) }, Some("Parameter tersimpan permanen di Flash.".to_string()));
+                                },
+                                "Simpan Permanen (Flash)"
+                            }
+                            button {
+                                r#type: "button", class: "cmd-btn",
+                                disabled: tuning_busy,
+                                onclick: move |_| dispatch_tuning(state, target, TuningRequest { action: "revert".into(), params: None }, Some("Kembali ke mode Fixed.".to_string())),
+                                "Batal / Kembali ke Fixed"
+                            }
+                            button {
+                                r#type: "button", class: "cmd-btn",
+                                disabled: tuning_busy,
+                                onclick: move |_| {
+                                    let p = TuningParamsDto::recommended_riil();
+                                    {
+                                        let mut w = state.write();
+                                        w.tuning_draft = p;
+                                    }
+                                    dispatch_tuning(state, target, TuningRequest { action: "tune".into(), params: Some(p) }, None);
+                                },
+                                "Preset Optimal Riil"
+                            }
+                            button {
+                                r#type: "button", class: "cmd-btn",
+                                disabled: tuning_busy,
+                                onclick: move |_| {
+                                    let p = TuningParamsDto::factory_default();
+                                    {
+                                        let mut w = state.write();
+                                        w.tuning_draft = p;
+                                    }
+                                    dispatch_tuning(state, target, TuningRequest { action: "tune".into(), params: Some(p) }, None);
+                                },
+                                "Default Pabrik"
+                            }
+                            button {
+                                r#type: "button", class: "cmd-btn", "data-variant": "danger",
+                                disabled: !tuning_esp_online || tuning_busy,
+                                onclick: move |_| dispatch_tuning(state, target, TuningRequest { action: "reset".into(), params: None }, Some("Flash direset ke default pabrik.".to_string())),
+                                "Reset Flash"
+                            }
                         }
                     }
                 }

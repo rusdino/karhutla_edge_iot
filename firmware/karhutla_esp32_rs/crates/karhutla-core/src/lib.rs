@@ -9,12 +9,24 @@ pub mod buzzer;
 pub mod mqtt_codec;
 pub mod record;
 pub mod rtc;
+pub mod tuning;
+
+pub use tuning::{TuningMode, TuningParams, PARAMS_PART_OFFSET, PARAMS_PART_SIZE, PARAMS_RECORD_SIZE};
 
 pub mod cfg {
     // ---- Jaringan ----
-    pub const WIFI_SSID: &str = "Hotspot LSKK";
-    pub const WIFI_PASS: &str = "stei.lskk";
-    pub const MQTT_HOST: &str = "10.8.43.78";
+    pub const WIFI_SSID: &str = match option_env!("KARHUTLA_WIFI_SSID") {
+        Some(v) => v,
+        None => "Hotspot LSKK",
+    };
+    pub const WIFI_PASS: &str = match option_env!("KARHUTLA_WIFI_PASS") {
+        Some(v) => v,
+        None => "stei.lskk",
+    };
+    pub const MQTT_HOST: &str = match option_env!("KARHUTLA_MQTT_HOST") {
+        Some(v) => v,
+        None => "10.8.43.15",
+    };
     pub const MQTT_PORT: u16 = 6669;
     pub const MQTT_USER: &str = "";
     pub const MQTT_PASS: &str = "";
@@ -355,6 +367,7 @@ pub struct FirmwareCore {
     calib_sum: f32,
     calib_count: usize,
     r0: Option<f32>,
+    params: TuningParams,
 }
 
 impl FirmwareCore {
@@ -385,7 +398,20 @@ impl FirmwareCore {
             calib_sum: 0.0,
             calib_count: 0,
             r0,
+            params: TuningParams::factory_default(),
         }
+    }
+
+    pub fn params(&self) -> TuningParams {
+        self.params
+    }
+
+    /// Live update; never touches Kalman state, v0 or MQ-135 r0.
+    pub fn set_params(&mut self, p: TuningParams) {
+        let p = p.clamped();
+        self.params = p;
+        self.kf.q = p.kf_q;
+        self.kf.r = p.kf_r;
     }
 
     pub fn state(&self) -> AlarmState {
@@ -424,6 +450,8 @@ impl FirmwareCore {
         self.med_d.reset();
         self.med_m.reset();
         self.kf.reset();
+        self.kf.q = self.params.kf_q;
+        self.kf.r = self.params.kf_r;
         self.kf.x0 = 0.0;
         self.kf.x1 = 0.0;
         self.fsm.reset();
@@ -555,8 +583,8 @@ impl FirmwareCore {
             self.gas_update(vm_med);
         }
 
-        let lead = fmaxf(0.0, rate) * cfg::LEAD_S;
-        self.fi = pm + cfg::W_GAS * cfg::GAS_FULL_PM * self.g + lead;
+        let lead = fmaxf(0.0, rate) * self.params.lead_s;
+        self.fi = pm + self.params.w_gas * cfg::GAS_FULL_PM * self.g + lead;
 
         if dust_ok
             && !self.failsafe
@@ -718,5 +746,28 @@ mod tests {
         let tel_auto = fw.apply_command(CmdMsg::Auto);
         assert_eq!(tel_auto.mode, OpMode::Auto);
         assert!((tel_auto.duty - 70.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_firmware_core_set_params_live_preserves_state() {
+        let mut fw = FirmwareCore::new();
+        for i in 1..=35u32 {
+            fw.step(0.60, 1.0, i, cfg::TS_S);
+        }
+        assert!(fw.r0.is_some());
+        let v0 = fw.v0;
+        let (x0, x1) = (fw.kf.x0, fw.kf.x1);
+        fw.set_params(TuningParams::recommended_riil());
+        assert_eq!(fw.params(), TuningParams::recommended_riil());
+        assert_eq!(fw.kf.q, 0.15);
+        assert_eq!(fw.kf.r, 49.0);
+        assert_eq!(fw.v0, v0);
+        assert_eq!((fw.kf.x0, fw.kf.x1), (x0, x1));
+        let tel = fw.step(1.0, 2.0, 36, cfg::TS_S);
+        assert!(fw.r0.is_some());
+        assert!(tel.gas_ppm > 400.0 && tel.g > 0.0, "gas calib reset? ppm={}", tel.gas_ppm);
+        let lead = if tel.dcdt > 0.0 { tel.dcdt * 7.0 } else { 0.0 };
+        let exp = tel.pm + 0.75 * cfg::GAS_FULL_PM * tel.g + lead;
+        assert!((tel.fi - exp).abs() < 1e-3, "fi {} vs {}", tel.fi, exp);
     }
 }

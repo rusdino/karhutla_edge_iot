@@ -46,6 +46,7 @@ pub fn build_router_with_web_dir(engine: Arc<KarhutlaEngine>, web_dir: Option<Pa
         .route("/api/state", get(get_state))
         .route("/api/sim", post(post_sim))
         .route("/api/cmd", post(post_cmd))
+        .route("/api/tuning", post(post_tuning))
         .route("/api/stream", get(get_sse_stream))
         .route("/api/ws", get(get_ws))
         .route("/api/esp-log/status", get(get_esp_log_status))
@@ -92,6 +93,24 @@ async fn post_sim(
             ok: false,
             reason: Some(reason),
             sim: engine.get_sim_status(),
+        }),
+    }
+}
+
+async fn post_tuning(
+    State(engine): State<Arc<KarhutlaEngine>>,
+    Json(req): Json<karhutla_protocol::TuningRequest>,
+) -> impl IntoResponse {
+    match engine.apply_tuning(req).await {
+        Ok(tuning) => Json(karhutla_protocol::TuningResponse {
+            ok: true,
+            reason: None,
+            tuning,
+        }),
+        Err(reason) => Json(karhutla_protocol::TuningResponse {
+            ok: false,
+            reason: Some(reason),
+            tuning: engine.get_state_snapshot().tuning,
         }),
     }
 }

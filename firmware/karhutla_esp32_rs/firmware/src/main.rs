@@ -1,11 +1,12 @@
 #![no_std]
 #![no_main]
 
+
+#[cfg(all(feature = "hils", feature = "riil"))]
+compile_error!("Fitur `hils` dan `riil` tidak boleh aktif bersamaan. Gunakan `--no-default-features --features riil` atau `--features hils`.");
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
-
 use embassy_executor::Spawner;
-#[cfg(feature = "riil")]
 use embassy_futures::select::{select, Either};
 #[cfg(feature = "hils")]
 use embassy_futures::select::{select3, Either3};
@@ -31,6 +32,7 @@ use esp_radio::wifi::{
 };
 use karhutla_core::{
     buzzer::buzzer_on, cfg, record::BackupRecord, AlarmState, CmdMsg, FirmwareCore, Telemetry,
+    TuningMode, TuningParams,
 };
 use static_cell::StaticCell;
 
@@ -50,6 +52,22 @@ pub enum LogReq {
     Meta,
     Get { start: u32, count: u32 },
     Clear { expected_count: u32, expected_crc: u32 },
+}
+
+pub enum CfgReq {
+    Tune(TuningParams),
+    Commit(TuningParams),
+    Unlock,
+    Revert,
+    Reset,
+}
+
+#[derive(Clone, Copy)]
+pub struct CfgState {
+    pub mode: TuningMode,
+    pub saved: bool,
+    pub params: TuningParams,
+    pub err: Option<&'static str>,
 }
 
 pub const CHUNK_B64_MAX: usize = 1368;
@@ -83,6 +101,15 @@ pub static CMD_CH: Channel<CS, CmdMsg, 4> = Channel::new();
 pub static BACKUP_CH: Channel<CS, BackupRecord, 8> = Channel::new();
 pub static LOG_REQ_CH: Channel<CS, LogReq, 4> = Channel::new();
 pub static LOG_RESP_CH: Channel<CS, LogResp, 2> = Channel::new();
+pub static CFG_REQ_CH: Channel<CS, CfgReq, 4> = Channel::new();
+pub static CFG_PUB_SIG: Signal<CS, ()> = Signal::new();
+pub static PARAMS_SIG: Signal<CS, TuningParams> = Signal::new();
+pub static CURRENT_CFG: Mutex<CS, RefCell<CfgState>> = Mutex::new(RefCell::new(CfgState {
+    mode: TuningMode::Fixed,
+    saved: false,
+    params: TuningParams::factory_default(),
+    err: None,
+}));
 #[cfg(feature = "hils")]
 pub static HILS_CH: Channel<CS, (u32, f32, f32), 4> = Channel::new();
 
@@ -111,11 +138,16 @@ async fn wifi_task(mut controller: WifiController<'static>) {
     let _ = controller.set_config(&WifiConfig::Station(station));
     let _ = controller.set_power_saving(PowerSaveMode::None);
     loop {
+        esp_println::println!("[wifi] connecting to '{}'...", cfg::WIFI_SSID);
         match controller.connect_async().await {
             Ok(_) => {
+                esp_println::println!("[wifi] connected");
                 let _ = controller.wait_for_disconnect_async().await;
+                esp_println::println!("[wifi] disconnected, retrying in 3s");
             }
-            Err(_) => {}
+            Err(e) => {
+                esp_println::println!("[wifi] connect err: {:?}, retrying in 3s", e);
+            }
         }
         MQTT_CONNECTED.store(false, Ordering::Relaxed);
         Timer::after_secs(3).await;
@@ -184,12 +216,21 @@ fn emit(t: Telemetry, outage_logged: &mut bool) {
 #[embassy_executor::task]
 async fn control_task(mut sensors: hardware::Sensors<'static>) {
     let mut core = FirmwareCore::new();
+    if let Some(p) = PARAMS_SIG.try_take() {
+        core.set_params(p);
+    }
     let mut seq = 0u32;
     let mut outage = false;
     let mut tick = Ticker::every(Duration::from_millis((cfg::TS_S * 1000.0) as u64));
     loop {
+        if let Some(p) = PARAMS_SIG.try_take() {
+            core.set_params(p);
+        }
         match select(tick.next(), CMD_CH.receive()).await {
             Either::First(()) => {
+                if let Some(p) = PARAMS_SIG.try_take() {
+                    core.set_params(p);
+                }
                 let vd = sensors.read_dust_volts().await;
                 let vm = sensors.read_mq_volts().await;
                 seq = seq.wrapping_add(1);
@@ -210,6 +251,9 @@ async fn control_task(mut sensors: hardware::Sensors<'static>) {
 #[embassy_executor::task]
 async fn control_task() {
     let mut core = FirmwareCore::new();
+    if let Some(p) = PARAMS_SIG.try_take() {
+        core.set_params(p);
+    }
     let mut outage = false;
     let mut active = false;
     let mut last_sample = Instant::now();
@@ -217,8 +261,14 @@ async fn control_task() {
     let mut last_tel = core.apply_command(CmdMsg::Auto);
     actuate(&last_tel);
     loop {
+        if let Some(p) = PARAMS_SIG.try_take() {
+            core.set_params(p);
+        }
         match select3(HILS_CH.receive(), CMD_CH.receive(), Timer::after_millis(50)).await {
             Either3::First((seq, vd, vm)) => {
+                if let Some(p) = PARAMS_SIG.try_take() {
+                    core.set_params(p);
+                }
                 last_sample = Instant::now();
                 active = true;
                 last_tel = core.step(vd, vm, seq, cfg::TS_S);
@@ -260,12 +310,29 @@ fn refresh_status(store: &FlashLogStore<'_>, rtc: &mut RtcClock<'_>) -> (u32, bo
     (epoch, ok)
 }
 
+fn set_cfg(mode: TuningMode, saved: bool, params: TuningParams, err: Option<&'static str>) {
+    CURRENT_CFG.lock(|c| *c.borrow_mut() = CfgState { mode, saved, params, err });
+}
+
+fn cfg_err(err: &'static str) {
+    CURRENT_CFG.lock(|c| c.borrow_mut().err = Some(err));
+    CFG_PUB_SIG.signal(());
+}
+
 #[embassy_executor::task]
 async fn storage_rtc_task(mut store: FlashLogStore<'static>, mut rtc: RtcClock<'static>) {
     let mut tick = Ticker::every(Duration::from_secs(1));
     refresh_status(&store, &mut rtc);
+    let mut flash_saved = store.load_tuning_params();
     loop {
-        match select4(BACKUP_CH.receive(), TIME_SYNC_SIG.wait(), LOG_REQ_CH.receive(), tick.next()).await {
+        match select4(
+            BACKUP_CH.receive(),
+            TIME_SYNC_SIG.wait(),
+            select(LOG_REQ_CH.receive(), CFG_REQ_CH.receive()),
+            tick.next(),
+        )
+        .await
+        {
             Either4::First(mut rec) => {
                 let (epoch, ok) = refresh_status(&store, &mut rtc);
                 rec.epoch_s = epoch;
@@ -279,7 +346,55 @@ async fn storage_rtc_task(mut store: FlashLogStore<'static>, mut rtc: RtcClock<'
                 rtc.sync_epoch(epoch, Instant::now().as_millis());
                 refresh_status(&store, &mut rtc);
             }
-            Either4::Third(req) => match req {
+            Either4::Third(Either::Second(creq)) => {
+                match creq {
+                    CfgReq::Tune(p) => {
+                        let p = p.clamped();
+                        set_cfg(TuningMode::Tuning, flash_saved.is_some(), p, None);
+                        PARAMS_SIG.signal(p);
+                    }
+                    CfgReq::Unlock => {
+                        CURRENT_CFG.lock(|c| {
+                            let mut c = c.borrow_mut();
+                            c.mode = TuningMode::Tuning;
+                            c.err = None;
+                        });
+                    }
+                    CfgReq::Commit(p) => {
+                        let p = p.clamped();
+                        match store.save_tuning_params(&p) {
+                            Ok(()) => {
+                                flash_saved = Some(p);
+                                set_cfg(TuningMode::Fixed, true, p, None);
+                                PARAMS_SIG.signal(p);
+                            }
+                            Err(_) => {
+                                CURRENT_CFG.lock(|c| {
+                                    let mut c = c.borrow_mut();
+                                    c.mode = TuningMode::Tuning;
+                                    c.err = Some("flash_error");
+                                });
+                            }
+                        }
+                    }
+                    CfgReq::Revert => {
+                        let p = flash_saved.unwrap_or_else(TuningParams::factory_default);
+                        set_cfg(TuningMode::Fixed, flash_saved.is_some(), p, None);
+                        PARAMS_SIG.signal(p);
+                    }
+                    CfgReq::Reset => match store.erase_tuning_params() {
+                        Ok(()) => {
+                            flash_saved = None;
+                            let p = TuningParams::factory_default();
+                            set_cfg(TuningMode::Fixed, false, p, None);
+                            PARAMS_SIG.signal(p);
+                        }
+                        Err(_) => cfg_err("flash_error"),
+                    },
+                }
+                CFG_PUB_SIG.signal(());
+            }
+            Either4::Third(Either::First(req)) => match req {
                 LogReq::Meta => {
                     if let Ok(meta) = store.compute_meta().await {
                         let (epoch_s, rtc_ok) = refresh_status(&store, &mut rtc);
@@ -331,6 +446,10 @@ async fn main(spawner: Spawner) -> ! {
     // Flash log store (scan before network tasks).
     let mut store = FlashLogStore::new(p.FLASH);
     store.init_scan();
+    let saved_opt = store.load_tuning_params();
+    let init_params = saved_opt.unwrap_or_else(TuningParams::factory_default);
+    set_cfg(TuningMode::Fixed, saved_opt.is_some(), init_params, None);
+    PARAMS_SIG.signal(init_params);
 
     // RTC (DS3231 on I2C0, GPIO21/22, 100 kHz).
     let i2c = I2c::new(p.I2C0, I2cConfig::default().with_frequency(Rate::from_khz(100)))
@@ -338,6 +457,16 @@ async fn main(spawner: Spawner) -> ! {
         .with_sda(p.GPIO21)
         .with_scl(p.GPIO22);
     let rtc = RtcClock::new(i2c);
+    esp_println::println!(
+        "[boot] karhutla-esp32 mode={} wifi='{}' broker={}:{} log_count={} cfg_saved={} rtc_hw={}",
+        if IS_HILS { "HILS" } else { "RIIL" },
+        cfg::WIFI_SSID,
+        cfg::MQTT_HOST,
+        cfg::MQTT_PORT,
+        store.status().0,
+        saved_opt.is_some(),
+        rtc.is_hw_present(),
+    );
 
     // Actuators (LEDC fan + LEDs + buzzer).
     static LEDC: StaticCell<Ledc<'static>> = StaticCell::new();

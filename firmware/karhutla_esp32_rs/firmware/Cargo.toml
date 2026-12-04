@@ -26,3 +26,4 @@ embassy-time = "0.5.1"
 embassy-net = { version = "0.9.1", features = ["tcp", "dhcpv4", "medium-ethernet"] }
 static_cell = "2.1"
 nb = "1.1"
+xtensa-lx = "0.13.0"

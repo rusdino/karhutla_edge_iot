@@ -295,3 +295,134 @@ async fn test_esp_backup_log_two_phase_sync_download_and_clear_gate() {
     eng.shutdown().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn test_esp_stale_default_and_time_sync_cooldown() {
+    assert_eq!(EngineConfig::default().esp_stale_s, 10.0);
+    let dir = tmp_out("timesync");
+    let eng = KarhutlaEngine::new(EngineConfig {
+        out_dir: dir.clone(),
+        enable_mqtt: false,
+        ..Default::default()
+    });
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let c2 = Arc::clone(&count);
+    eng.set_publish_hook(Some(Arc::new(move |topic, _payload| {
+        if topic == topics::T_TIME_SYNC {
+            c2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(())
+    })));
+    let hb = r#"{"mode":"RIIL","uptime_ms":10000,"rtc_ok":true,"epoch_s":1000,"log_count":0,"log_cap":43008,"log_full":false,"log_bytes":0,"log_cap_bytes":2752512}"#;
+    for _ in 0..5 {
+        eng.ingest_mqtt(topics::T_HEARTBEAT, hb);
+    }
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    eng.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn post_tuning(app: &axum::Router, body: Value) -> Value {
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::post("/api/tuning")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    body_json(resp).await
+}
+
+#[tokio::test]
+async fn test_tuning_offline_sitl_and_flash_guard() {
+    let eng = KarhutlaEngine::new(EngineConfig {
+        out_dir: tmp_out("tune_off"),
+        enable_mqtt: false,
+        ..Default::default()
+    });
+    let app = build_router(eng.clone());
+
+    for a in ["commit", "reset"] {
+        let r = post_tuning(
+            &app,
+            json!({"action": a, "params": {"kf_q":0.1,"kf_r":40.0,"lead_s":5.0,"w_gas":0.5}}),
+        )
+        .await;
+        assert_eq!(r["ok"], false, "{a}");
+        assert!(r["reason"].as_str().unwrap().contains("offline"));
+    }
+
+    let r = post_tuning(&app, json!({"action": "unlock"})).await;
+    assert_eq!(r["ok"], true);
+    let r = post_tuning(
+        &app,
+        json!({"action": "tune", "params": {"kf_q":9.0,"kf_r":1.0,"lead_s":7.0,"w_gas":0.75}}),
+    )
+    .await;
+    assert_eq!(r["ok"], true);
+    let snap = eng.get_state_snapshot();
+    assert_eq!(snap.tuning.mode, karhutla_protocol::TuningMode::Tuning);
+    assert_eq!(snap.tuning.params.kf_q, 2.0);
+    assert_eq!(snap.tuning.params.kf_r, 4.0);
+    assert_eq!(snap.tuning.source, "sitl");
+
+    let r = post_tuning(&app, json!({"action": "revert"})).await;
+    assert_eq!(r["ok"], true);
+    let snap = eng.get_state_snapshot();
+    assert_eq!(snap.tuning.mode, karhutla_protocol::TuningMode::Fixed);
+    assert_eq!(snap.tuning.params, karhutla_protocol::TuningParamsDto::factory_default());
+
+    let r = post_tuning(&app, json!({"action": "bogus"})).await;
+    assert_eq!(r["ok"], false);
+}
+
+#[tokio::test]
+async fn test_tuning_online_commit_and_flash_error_ack() {
+    let eng = KarhutlaEngine::new(EngineConfig {
+        out_dir: tmp_out("tune_on"),
+        enable_mqtt: false,
+        ..Default::default()
+    });
+    let app = build_router(eng.clone());
+    let fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fail_h = Arc::clone(&fail);
+    let eng_hook = Arc::clone(&eng);
+    eng.set_publish_hook(Some(Arc::new(move |topic, payload| {
+        if topic == topics::T_CFG_SET && payload.starts_with("COMMIT:") {
+            let e = Arc::clone(&eng_hook);
+            let failing = fail_h.load(std::sync::atomic::Ordering::SeqCst);
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let st = if failing {
+                    json!({"mode":"TUNING","saved":false,"kf_q":0.15,"kf_r":49.0,"lead_s":7.0,"w_gas":0.75,"err":"flash_error"})
+                } else {
+                    json!({"mode":"FIXED","saved":true,"kf_q":0.15,"kf_r":49.0,"lead_s":7.0,"w_gas":0.75})
+                };
+                e.ingest_mqtt(topics::T_CFG_STATE, &st.to_string());
+            });
+        }
+        Ok(())
+    })));
+    eng.ingest_mqtt(
+        topics::T_HEARTBEAT,
+        &json!({"mode":"RIIL","log_count":0,"log_cap":43008,"log_full":false,"rtc_ok":true,"epoch_s":1795688205})
+            .to_string(),
+    );
+    let body = json!({"action":"commit","params":{"kf_q":0.15,"kf_r":49.0,"lead_s":7.0,"w_gas":0.75}});
+
+    let r = post_tuning(&app, body.clone()).await;
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["tuning"]["mode"], "FIXED");
+    assert_eq!(r["tuning"]["saved"], true);
+    assert_eq!(eng.get_state_snapshot().tuning.source, "esp32");
+
+    fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    let r = post_tuning(&app, body).await;
+    assert_eq!(r["ok"], false, "{r}");
+    assert!(r["reason"].as_str().unwrap().contains("flash_error"));
+    assert_eq!(r["tuning"]["mode"], "TUNING");
+}

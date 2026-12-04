@@ -8,5 +8,5 @@ build-std = ["alloc", "core"]
 ESP_LOG = "info"
 
 [target.xtensa-esp32-none-elf]
-runner = "espflash flash --monitor"
+runner = "espflash flash --partition-table ../partitions.csv --monitor"
 rustflags = ["-C", "link-arg=-nostartfiles"]

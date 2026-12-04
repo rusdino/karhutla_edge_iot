@@ -5,6 +5,7 @@ use karhutla_core::record::{
     crc32_update, encode_base64, find_write_cursor, BackupRecord, LOG_CAPACITY, LOG_PART_OFFSET,
     RECORD_SIZE, SECTOR_SIZE,
 };
+use karhutla_core::tuning::{TuningParams, PARAMS_PART_OFFSET, PARAMS_RECORD_SIZE};
 
 pub type Flash<'d> = esp_hal::peripherals::FLASH<'d>;
 
@@ -169,5 +170,23 @@ impl<'d> FlashLogStore<'d> {
         self.full = false;
         self.cached_crc = Some((0, 0));
         Ok(Some(sectors))
+    }
+
+    /// Reads the 32-byte tuning record from the `params` partition (None if erased/corrupt).
+    pub fn load_tuning_params(&mut self) -> Option<TuningParams> {
+        let mut raw = [0u8; PARAMS_RECORD_SIZE];
+        self.flash.read_nor(PARAMS_PART_OFFSET, &mut raw).ok()?;
+        TuningParams::decode(&raw)
+    }
+
+    pub fn save_tuning_params(&mut self, p: &TuningParams) -> Result<(), FlashStorageError> {
+        let mut raw = [0u8; PARAMS_RECORD_SIZE];
+        p.encode(&mut raw);
+        self.flash.erase(PARAMS_PART_OFFSET, PARAMS_PART_OFFSET + SECTOR_SIZE)?;
+        self.flash.write_nor(PARAMS_PART_OFFSET, &raw)
+    }
+
+    pub fn erase_tuning_params(&mut self) -> Result<(), FlashStorageError> {
+        self.flash.erase(PARAMS_PART_OFFSET, PARAMS_PART_OFFSET + SECTOR_SIZE)
     }
 }

@@ -2,6 +2,7 @@ mod actions;
 mod chart_model;
 mod components;
 mod direct_mqtt;
+mod home_launcher;
 mod state;
 mod transport;
 
@@ -16,6 +17,10 @@ use crate::components::mobile_dock::MobileDock;
 use crate::components::modals::ModalsAndOverlays;
 use crate::components::safety_callout::SafetyCallout;
 use crate::components::topbar::Topbar;
+use crate::home_launcher::{
+    refresh_wifi_guard, AppView, HomeLauncher, ServerOnlyConsole, WifiGuardState,
+    WifiPowerSaveBanner,
+};
 use crate::state::{now_ms, AppState, PresetKind, ThemePref};
 use crate::transport::{
     apply_dom_theme, load_connection_prefs, load_prefs, sleep_ms, BackendTarget,
@@ -81,9 +86,17 @@ fn App() -> Element {
         Signal::new(init)
     });
 
+    let wifi_guard = use_context_provider(|| Signal::new(WifiGuardState::default()));
     let target = use_context_provider(|| Signal::new(initial_target));
     let mut live_task = use_context_provider(|| {
         Signal::new(None::<dioxus::dioxus_core::Task>)
+    });
+    let mut view = use_signal(|| {
+        if cfg!(feature = "desktop") {
+            AppView::Home
+        } else {
+            AppView::Dashboard
+        }
     });
 
     // React ONLY when theme preference changes
@@ -99,6 +112,7 @@ fn App() -> Element {
 
     // Run mount-only background tasks ONCE (never re-triggered by signal reads!)
     use_hook(move || {
+        refresh_wifi_guard(wifi_guard);
         // 1. System dark-mode listener
         spawn(async move {
             let mut eval = dioxus::document::eval(
@@ -244,18 +258,40 @@ fn App() -> Element {
             class: "app-root",
             a { href: "#control-panel", class: "skip-link", "Lompat ke Panel Kontrol" }
             ModalsAndOverlays {}
-            div { class: "page-frame",
-                Topbar {}
-                SafetyCallout {}
-                main { class: "dashboard-shell",
-                    KpiGrid {}
-                    section { class: "workspace",
-                        ChartPanel {}
-                        ControlRail {}
+            match view() {
+                AppView::Home => rsx! {
+                    HomeLauncher { view }
+                },
+                AppView::ServerOnly => rsx! {
+                    ServerOnlyConsole { view }
+                },
+                AppView::Dashboard => rsx! {
+                    div { class: "page-frame",
+                        if cfg!(feature = "desktop") {
+                            div { class: "home-back-bar",
+                                span { "Mode: Dashboard Telemetri & Kendali" }
+                                button {
+                                    r#type: "button",
+                                    class: "chip-btn",
+                                    onclick: move |_| view.set(AppView::Home),
+                                    "← Home Launcher & Flasher"
+                                }
+                            }
+                        }
+                        Topbar {}
+                        WifiPowerSaveBanner { require_local_host: true }
+                        SafetyCallout {}
+                        main { class: "dashboard-shell",
+                            KpiGrid {}
+                            section { class: "workspace",
+                                ChartPanel {}
+                                ControlRail {}
+                            }
+                        }
                     }
-                }
+                    MobileDock {}
+                },
             }
-            MobileDock {}
         }
     }
 }

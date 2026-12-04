@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional release tag (e.g. v0.1.0) to attach Android APK"
+        description: "Optional release tag (e.g. v0.1.0) to attach Android APK & Windows ZIP"
         required: false
         type: string
         default: ""
@@ -93,6 +93,11 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Swatch Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: karhutla_app
+
       - name: Install Dioxus CLI 0.7.10
         uses: cargo-bins/cargo-binstall@main
       - run: cargo binstall -y dioxus-cli@0.7.10
@@ -106,6 +111,63 @@ jobs:
         with:
           name: karhutla-desktop-linux
           path: karhutla_app/target/dx/karhutla-ui/release/linux/app
+
+  build-desktop-windows:
+    name: Desktop Embedded Host (Windows x86_64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (Windows MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Swatch Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: karhutla_app
+
+      - name: Install Dioxus CLI 0.7.10
+        uses: cargo-bins/cargo-binstall@main
+      - run: cargo binstall -y dioxus-cli@0.7.10
+
+      - name: Build Windows Desktop Embedded Host
+        working-directory: karhutla_app/apps/karhutla-ui
+        run: dx build --platform desktop --release
+
+      - name: Package portable Windows ZIP & SHA256SUMS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $appDir = "karhutla_app/target/dx/karhutla-ui/release/windows/app"
+          if (-not (Test-Path $appDir)) {
+            throw "Windows desktop output directory not found at $appDir"
+          }
+
+          New-Item -ItemType Directory -Force -Path "win_stage" | Out-Null
+          New-Item -ItemType Directory -Force -Path "win_out" | Out-Null
+          Copy-Item -Path "$appDir/*" -Destination "win_stage" -Recurse -Force
+
+          if (Test-Path "README-WINDOWS.txt") {
+            Copy-Item -Path "README-WINDOWS.txt" -Destination "win_stage/README-WINDOWS.txt" -Force
+          }
+          if (Test-Path "mosquitto.conf") {
+            Copy-Item -Path "mosquitto.conf" -Destination "win_stage/mosquitto.conf" -Force
+          }
+
+          $zipPath = "win_out/karhutla-desktop-windows-x86_64.zip"
+          Compress-Archive -Path "win_stage/*" -DestinationPath $zipPath -Force
+
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+          "$hash  karhutla-desktop-windows-x86_64.zip" | Out-File -FilePath "win_out/SHA256SUMS.txt" -Encoding ascii
+
+      - name: Upload Windows Desktop ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: karhutla-desktop-windows
+          path: win_out
 
   build-android-apk:
     name: Android Field App APK (aarch64)
@@ -220,10 +282,10 @@ jobs:
           name: karhutla-android-apk
           path: apk_out/karhutla-android-arm64-v8a.apk
 
-  publish-android-release:
-    name: Attach Android APK to Tag Release
+  publish-release:
+    name: Attach Android APK & Windows ZIP to Tag Release
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
-    needs: [build-android-apk]
+    needs: [build-android-apk, build-desktop-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -232,14 +294,27 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: karhutla-android-apk
-          path: apk_dist
+          path: release_dist/android
 
-      - name: Upload APK assets to matching GitHub Release
+      - name: Download Windows Desktop ZIP artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: karhutla-desktop-windows
+          path: release_dist/windows
+
+      - name: Upload release assets to matching GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           set -euo pipefail
-          mv apk_dist/karhutla-android-arm64-v8a.apk "apk_dist/karhutla-android-arm64-v8a-${TARGET_TAG}.apk"
-          gh release upload "${TARGET_TAG}" "apk_dist/karhutla-android-arm64-v8a-${TARGET_TAG}.apk" \
+          APK_OUT="release_dist/karhutla-android-arm64-v8a-${TARGET_TAG}.apk"
+          WIN_ZIP="release_dist/karhutla-desktop-windows-x86_64-${TARGET_TAG}.zip"
+          WIN_SHA="release_dist/karhutla-desktop-windows-x86_64-${TARGET_TAG}.sha256.txt"
+
+          mv release_dist/android/karhutla-android-arm64-v8a.apk "$APK_OUT"
+          mv release_dist/windows/karhutla-desktop-windows-x86_64.zip "$WIN_ZIP"
+          mv release_dist/windows/SHA256SUMS.txt "$WIN_SHA"
+
+          gh release upload "${TARGET_TAG}" "$APK_OUT" "$WIN_ZIP" "$WIN_SHA" \
             --repo "${GITHUB_REPOSITORY}" --clobber

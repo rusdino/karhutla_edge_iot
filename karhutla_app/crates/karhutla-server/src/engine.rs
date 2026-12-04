@@ -8,7 +8,8 @@ use karhutla_core::FirmwareCore;
 use karhutla_protocol::{
     topics, CmdAction, CmdPaths, CmdTarget, EspLogStatus, EspStatus, HilsParity, MobileInfo,
     RunSummary, Scenario, ServerEvent, SimControlRequest, SimStatus, SimTarget, SourceBucket,
-    SourcesMap, StateSnapshot, TelemetryRow, Thresholds,
+    SourcesMap, StateSnapshot, TelemetryRow, Thresholds, TuningMode, TuningParamsDto,
+    TuningRequest, TuningState,
 };
 use karhutla_sim::esp_log::{
     decode_and_verify_batch, decode_base64_chunk, write_esp_archives_and_batch,
@@ -29,6 +30,7 @@ use tokio::task::JoinHandle;
 
 const MAX_HISTORY: usize = 1800;
 const MAX_MQTT_LOGS: usize = 300;
+const TIME_SYNC_COOLDOWN_S: u64 = 10;
 
 pub type PublishHook = Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
 
@@ -48,7 +50,7 @@ impl Default for EngineConfig {
             broker_port: topics::BROKER_PORT_DEFAULT,
             out_dir: PathBuf::from("logs"),
             enable_mqtt: true,
-            esp_stale_s: 5.0,
+            esp_stale_s: 10.0,
         }
     }
 }
@@ -91,6 +93,7 @@ struct InnerState {
     esp_latest: Option<TelemetryRow>,
     esp_last_rx: Option<Instant>,
     esp_online: bool,
+    last_time_sync: Option<Instant>,
     esp_hw_mode: Option<String>,
     esp_fc: LinearTrendForecaster,
     external_fc: LinearTrendForecaster,
@@ -130,6 +133,8 @@ struct InnerState {
     log_chunks: HashMap<u32, Value>,
     log_acks: Vec<Value>,
     publish_hook: Option<PublishHook>,
+    tuning: TuningState,
+    cfg_seq: u64,
 }
 
 pub struct KarhutlaEngine {
@@ -143,6 +148,18 @@ pub struct KarhutlaEngine {
     hils_notify: Notify,
     log_notify: Notify,
     log_op_lock: AsyncMutex<()>,
+    cfg_notify: Notify,
+    cfg_op_lock: AsyncMutex<()>,
+}
+
+fn dto_to_core_params(p: TuningParamsDto) -> karhutla_core::TuningParams {
+    let p = p.clamped();
+    karhutla_core::TuningParams {
+        kf_q: p.kf_q as f32,
+        kf_r: p.kf_r as f32,
+        lead_s: p.lead_s as f32,
+        w_gas: p.w_gas as f32,
+    }
 }
 
 pub fn detect_lan_ip_info() -> (String, bool) {
@@ -176,6 +193,7 @@ impl KarhutlaEngine {
             esp_latest: None,
             esp_last_rx: None,
             esp_online: false,
+            last_time_sync: None,
             esp_hw_mode: None,
             esp_fc: LinearTrendForecaster::default(),
             external_fc: LinearTrendForecaster::default(),
@@ -210,6 +228,8 @@ impl KarhutlaEngine {
             log_chunks: HashMap::new(),
             log_acks: Vec::new(),
             publish_hook: None,
+            tuning: TuningState::default(),
+            cfg_seq: 0,
         };
         let eng = Arc::new(Self {
             cfg,
@@ -222,6 +242,8 @@ impl KarhutlaEngine {
             hils_notify: Notify::new(),
             log_notify: Notify::new(),
             log_op_lock: AsyncMutex::new(()),
+            cfg_notify: Notify::new(),
+            cfg_op_lock: AsyncMutex::new(()),
         });
 
         if eng.cfg.enable_mqtt {
@@ -363,6 +385,109 @@ impl KarhutlaEngine {
         }
     }
 
+    fn apply_live_params(st: &mut InnerState) {
+        let cp = dto_to_core_params(st.tuning.params);
+        if let Some(fw) = st.sim_fw.as_mut() {
+            fw.set_params(cp);
+        }
+        if let Some(fw) = st.sim_ref_fw.as_mut() {
+            fw.set_params(cp);
+        }
+    }
+
+    pub async fn apply_tuning(&self, req: TuningRequest) -> Result<TuningState, String> {
+        let action = req.action.trim().to_ascii_lowercase();
+        if !matches!(action.as_str(), "tune" | "commit" | "unlock" | "revert" | "reset") {
+            return Err(format!("Aksi tuning tidak dikenal: {}", req.action));
+        }
+        let needs_params = action == "tune" || action == "commit";
+        let params = match (needs_params, req.params) {
+            (true, None) => return Err("Parameter tuning wajib untuk aksi ini.".to_string()),
+            (true, Some(p)) => Some(p.clamped()),
+            (false, _) => None,
+        };
+        let online = self.inner.lock().unwrap().esp_online;
+        if !online {
+            if action == "commit" || action == "reset" {
+                return Err(
+                    "ESP32 offline — hubungkan ESP32 untuk menyimpan atau mereset Flash."
+                        .to_string(),
+                );
+            }
+            let res = {
+                let mut st = self.inner.lock().unwrap();
+                match action.as_str() {
+                    "unlock" => {
+                        st.tuning.mode = TuningMode::Tuning;
+                    }
+                    "tune" => {
+                        st.tuning.mode = TuningMode::Tuning;
+                        st.tuning.params = params.unwrap();
+                    }
+                    _ => {
+                        st.tuning = TuningState {
+                            mode: TuningMode::Fixed,
+                            saved: false,
+                            params: TuningParamsDto::factory_default(),
+                            source: "sitl".to_string(),
+                            last_error: None,
+                        };
+                    }
+                }
+                st.tuning.source = "sitl".to_string();
+                st.tuning.last_error = None;
+                Self::apply_live_params(&mut st);
+                st.tuning.clone()
+            };
+            self.broadcast(ServerEvent::Tuning { tuning: res.clone() });
+            return Ok(res);
+        }
+        let wire = TuningParamsDto::format_cfg_payload(&action, params)
+            .ok_or_else(|| "Payload tuning tidak valid.".to_string())?;
+        if matches!(action.as_str(), "commit" | "reset" | "revert") {
+            let _guard = self.cfg_op_lock.lock().await;
+            let prev_seq = self.inner.lock().unwrap().cfg_seq;
+            let notified = self.cfg_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            self.publish_raw(topics::T_CFG_SET, &wire, QoS::AtMostOnce, false)
+                .await?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                {
+                    let st = self.inner.lock().unwrap();
+                    if st.cfg_seq > prev_seq {
+                        if let Some(err) = st.tuning.last_error.clone() {
+                            return Err(format!("ESP32 gagal memproses Flash: {err}"));
+                        }
+                        return Ok(st.tuning.clone());
+                    }
+                }
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err("Timeout menunggu konfirmasi ESP32 (5 detik).".to_string());
+                }
+                let _ = tokio::time::timeout(deadline - now, notified.as_mut()).await;
+                notified.set(self.cfg_notify.notified());
+                notified.as_mut().enable();
+            }
+        }
+        let tuning = {
+            let mut st = self.inner.lock().unwrap();
+            st.tuning.mode = TuningMode::Tuning;
+            if let Some(p) = params {
+                st.tuning.params = p;
+            }
+            st.tuning.last_error = None;
+            Self::apply_live_params(&mut st);
+            st.tuning.clone()
+        };
+        self.publish_raw(topics::T_CFG_SET, &wire, QoS::AtMostOnce, false)
+            .await?;
+        self.broadcast(ServerEvent::Tuning { tuning: tuning.clone() });
+        Ok(tuning)
+    }
+
     pub fn ingest_mqtt(&self, topic: &str, payload: &str) {
         if should_log_topic(topic) {
             self.record_mqtt_log("karhutla-rust", "RECV", topic, payload);
@@ -381,6 +506,20 @@ impl KarhutlaEngine {
                 broker_connected: bc,
                 node_status: ns,
             });
+            return;
+        }
+        if topic == topics::T_CFG_STATE {
+            if let Some(t) = karhutla_protocol::parse_cfg_state(payload) {
+                let tuning = {
+                    let mut st = self.inner.lock().unwrap();
+                    st.tuning = t;
+                    st.cfg_seq += 1;
+                    Self::apply_live_params(&mut st);
+                    st.tuning.clone()
+                };
+                self.broadcast(ServerEvent::Tuning { tuning });
+                self.cfg_notify.notify_waiters();
+            }
             return;
         }
         if topic == topics::T_CMD {
@@ -435,7 +574,7 @@ impl KarhutlaEngine {
                     } else if let Some(h) = handle {
                         tokio::spawn(async move {
                             let _ = h
-                                .publish(topics::T_TIME_SYNC, &payload_s, QoS::AtLeastOnce, false)
+                                .publish(topics::T_TIME_SYNC, &payload_s, QoS::AtMostOnce, false)
                                 .await;
                         });
                     }
@@ -577,7 +716,15 @@ impl KarhutlaEngine {
                 .unwrap_or(0.0);
             let ep = hb.get("epoch_s").and_then(Value::as_f64).unwrap_or(0.0);
             if !rtc_ok || (ep - now_s).abs() > 10.0 {
-                return true;
+                let mut st = self.inner.lock().unwrap();
+                let cooled_down = st
+                    .last_time_sync
+                    .map(|t| t.elapsed() >= Duration::from_secs(TIME_SYNC_COOLDOWN_S))
+                    .unwrap_or(true);
+                if cooled_down {
+                    st.last_time_sync = Some(Instant::now());
+                    return true;
+                }
             }
         }
         false
@@ -843,6 +990,7 @@ impl KarhutlaEngine {
                 bahaya: cfg::T_B_IN as f64,
                 horizon_s: karhutla_sim::forecast::FORECAST_HORIZON_S,
             },
+            tuning: st.tuning.clone(),
         }
     }
 
@@ -1024,7 +1172,9 @@ impl KarhutlaEngine {
                 st.esp_history.clear();
                 st.esp_latest = None;
                 st.esp_fc.reset();
-                st.sim_ref_fw = Some(FirmwareCore::new());
+                let mut fw = FirmwareCore::new();
+                fw.set_params(dto_to_core_params(st.tuning.params));
+                st.sim_ref_fw = Some(fw);
                 st.sim_fw = None;
                 st.hils_meta.clear();
                 st.hils_by_seq.clear();
@@ -1033,7 +1183,9 @@ impl KarhutlaEngine {
                 st.hils_parity = HilsParity::default();
             } else {
                 st.sim_ref_fw = None;
-                st.sim_fw = Some(FirmwareCore::new());
+                let mut fw = FirmwareCore::new();
+                fw.set_params(dto_to_core_params(st.tuning.params));
+                st.sim_fw = Some(fw);
                 st.history.clear();
             }
             st.sim_fc.reset();

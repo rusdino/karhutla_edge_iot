@@ -44,7 +44,7 @@ async fn main() {
         broker_port: args.broker_port,
         out_dir: args.out.clone(),
         enable_mqtt: !args.no_mqtt,
-        esp_stale_s: 5.0,
+        ..Default::default()
     });
 
     if let Some(sc_str) = args.auto_sim.as_deref() {
@@ -80,6 +80,16 @@ async fn main() {
         args.broker_port,
         !args.no_mqtt
     );
+
+    if let Some(ws) = karhutla_server::wifi_ps::detect_wifi_power_save() {
+        if ws.power_save_on {
+            println!(
+                "PERINGATAN: Wi-Fi '{}' memakai Power Management ON (ESP32 rawan putus). Jalankan: {}",
+                ws.iface,
+                karhutla_server::wifi_ps::manual_disable_cmd(&ws.iface)
+            );
+        }
+    }
 
     if let Some(ref dir) = args.web_dir {
         if dir.join("index.html").is_file() {
