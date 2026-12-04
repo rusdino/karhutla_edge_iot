@@ -12,6 +12,8 @@ __pycache__/
 # Runtime CSV & MQTT Log Files
 logs/*.csv
 logs/*.log
+karhutla_app/logs/
+karhutla_app/apps/karhutla-ui/logs/
 
 # Rust Host/Dioxus App Build Artifacts
 karhutla_app/target/
