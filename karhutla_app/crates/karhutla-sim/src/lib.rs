@@ -187,4 +187,76 @@ mod tests {
         assert_eq!(arch.lines().count(), 3); // 1 header + 2 unique rows
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    mod prop_suites {
+        use super::*;
+        use crate::forecast::{LinearTrendForecaster, PreemptController};
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(128))]
+
+            #[test]
+            fn prop_preempt_controller_invariants(
+                steps in proptest::collection::vec(
+                    (0.5_f64..=10.0_f64, 0u8..3u8, 0.0_f64..=300.0_f64),
+                    1..80,
+                ),
+            ) {
+                let mut pre = PreemptController::default();
+                let mut t = 0.0_f64;
+                let mut t_activated: Option<f64> = None;
+
+                for (dt, mode_idx, forecast) in steps {
+                    t += dt;
+                    let mode_now = match mode_idx {
+                        0 => "AUTO",
+                        1 => "FORCE_MAX",
+                        _ => "FORCE_OFF",
+                    };
+                    let was_active = pre.active;
+                    let cmd = pre.decide(t, mode_now, forecast);
+
+                    match cmd {
+                        Some(CmdAction::ForceMax) => {
+                            prop_assert!(!was_active, "re-triggered ForceMax while already active");
+                            prop_assert_eq!(mode_now, "AUTO");
+                            prop_assert!(pre.active);
+                            t_activated = Some(t);
+                        }
+                        Some(CmdAction::Auto) => {
+                            prop_assert!(was_active, "released Auto while inactive");
+                            prop_assert!(!pre.active);
+                            if let Some(t_on) = t_activated {
+                                prop_assert!(t - t_on >= pre.hold_s - 1e-9, "released before hold_s");
+                            }
+                            t_activated = None;
+                        }
+                        Some(_) => prop_assert!(false, "unexpected action emitted"),
+                        None => {}
+                    }
+                }
+            }
+
+            #[test]
+            fn prop_linear_trend_forecaster_bounds(
+                samples in proptest::collection::vec((0.1_f64..=5.0_f64, 0.0_f64..=500.0_f64), 1..100),
+            ) {
+                let mut fc = LinearTrendForecaster::default();
+                let mut t = 0.0_f64;
+                for (dt, c) in samples {
+                    t += dt;
+                    let out = fc.update(t, c);
+                    prop_assert!(out.pm_forecast.is_finite() && out.pm_forecast >= 0.0);
+                    prop_assert!(out.slope.is_finite());
+                    if let Some(eta) = out.eta_bahaya_s {
+                        prop_assert!(eta.is_finite() && eta >= 0.0);
+                    }
+                    if let Some(mae) = out.mae {
+                        prop_assert!(mae.is_finite() && mae >= 0.0);
+                    }
+                }
+            }
+        }
+    }
 }

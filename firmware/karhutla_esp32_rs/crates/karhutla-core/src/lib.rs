@@ -4,6 +4,10 @@ use libm::{fabsf, fmaxf, fminf, powf};
 
 #[cfg(test)]
 mod golden_vectors;
+#[cfg(test)]
+mod proptests;
+#[cfg(kani)]
+mod kani_proofs;
 
 pub mod buzzer;
 pub mod mqtt_codec;
@@ -158,7 +162,7 @@ pub struct Telemetry {
 
 #[inline]
 fn clamp(x: f32, lo: f32, hi: f32) -> f32 {
-    if x < lo {
+    if !(x >= lo) {
         lo
     } else if x > hi {
         hi
@@ -236,6 +240,16 @@ impl Kalman2 {
     pub fn update(&mut self, z: f32, dt: f32) {
         let q = self.q;
         let r = self.r;
+        if !z.is_finite()
+            || !dt.is_finite()
+            || dt <= 0.0
+            || !q.is_finite()
+            || q < 0.0
+            || !r.is_finite()
+            || r <= 0.0
+        {
+            return;
+        }
         if !self.init {
             self.x0 = z;
             self.x1 = 0.0;
@@ -255,6 +269,9 @@ impl Kalman2 {
         let cap_p10 = self.p10 + dt * self.p11 + q * dt2 / 2.0;
         let cap_p11 = self.p11 + q * dt;
         let s = cap_p00 + r;
+        if !s.is_finite() || s <= 0.0 {
+            return;
+        }
         let k0 = cap_p00 / s;
         let k1 = cap_p10 / s;
         let y = z - px0;
@@ -549,6 +566,7 @@ impl FirmwareCore {
     }
 
     pub fn step(&mut self, v_dust: f32, v_mq: f32, seq: u32, dt: f32) -> Telemetry {
+        let dt = if dt.is_finite() && dt > 0.0 { dt } else { cfg::TS_S };
         self.seq = seq;
         self.last_vd = v_dust;
         self.last_vm = v_mq;
@@ -610,7 +628,11 @@ impl FirmwareCore {
         if self.mode != OpMode::Auto || matches!(state, AlarmState::Bahaya | AlarmState::Failsafe) {
             self.duty = target;
         } else {
-            self.duty += clamp(target - self.duty, -cfg::DUTY_SLEW, cfg::DUTY_SLEW);
+            self.duty = clamp(
+                self.duty + clamp(target - self.duty, -cfg::DUTY_SLEW, cfg::DUTY_SLEW),
+                0.0,
+                100.0,
+            );
         }
 
         self.current_telemetry(Some(v_dust), Some(v_mq))

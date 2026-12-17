@@ -52,6 +52,9 @@ pub fn decode_remaining_length(bytes: &[u8]) -> Option<(usize, usize)> {
     let mut mul = 1usize;
     for i in 0..4 {
         let b = *bytes.get(i)?;
+        if i > 0 && b == 0 {
+            return None;
+        }
         val += (b & 0x7F) as usize * mul;
         if b & 0x80 == 0 {
             return Some((val, i + 1));
@@ -69,10 +72,14 @@ pub fn encode_connect_with_lwt(
     lwt_msg: &[u8],
 ) -> Result<usize, ()> {
     // proto name(6) + level(1) + flags(1) + keepalive(2) + payload
-    let rem = 10
-        + 2 + client_id.len()
-        + 2 + lwt_topic.len()
-        + 2 + lwt_msg.len();
+    let rem = 10usize
+        .checked_add(2)
+        .and_then(|v| v.checked_add(client_id.len()))
+        .and_then(|v| v.checked_add(2))
+        .and_then(|v| v.checked_add(lwt_topic.len()))
+        .and_then(|v| v.checked_add(2))
+        .and_then(|v| v.checked_add(lwt_msg.len()))
+        .ok_or(())?;
     let mut w = W { b: out, n: 0 };
     write_header(&mut w, 0x10, rem)?;
     w.put(&[0, 4, b'M', b'Q', b'T', b'T', 4])?;
@@ -86,7 +93,7 @@ pub fn encode_connect_with_lwt(
 }
 
 pub fn encode_subscribe(out: &mut [u8], packet_id: u16, topic: &str) -> Result<usize, ()> {
-    let rem = 2 + 2 + topic.len() + 1;
+    let rem = 5usize.checked_add(topic.len()).ok_or(())?;
     let mut w = W { b: out, n: 0 };
     write_header(&mut w, 0x82, rem)?;
     w.u16(packet_id)?;
@@ -101,7 +108,10 @@ pub fn encode_publish(
     payload: &[u8],
     retain: bool,
 ) -> Result<usize, ()> {
-    let rem = 2 + topic.len() + payload.len();
+    let rem = 2usize
+        .checked_add(topic.len())
+        .and_then(|v| v.checked_add(payload.len()))
+        .ok_or(())?;
     let mut w = W { b: out, n: 0 };
     write_header(&mut w, 0x30 | retain as u8, rem)?;
     w.str(topic.as_bytes())?;
