@@ -1,11 +1,13 @@
 use crate::actions::set_theme;
 use crate::components::icons::{IcoFlame, IcoHelp, IcoMonitor, IcoMoon, IcoServer, IcoSun};
+use crate::home_launcher::AppView;
 use crate::state::{AppState, ThemePref};
 use dioxus::prelude::*;
 
 #[component]
 pub fn Topbar() -> Element {
     let mut state = use_context::<Signal<AppState>>();
+    let mut view = use_context::<Signal<AppView>>();
     let s = state.read();
 
     let port = s.sim.broker_port;
@@ -47,6 +49,31 @@ pub fn Topbar() -> Element {
         (None, "ESP32: belum terdeteksi".to_string())
     };
 
+    let broadcast_tag = if src == "esp32" {
+        if s.sim.running && s.sim.target == "hils" {
+            "HILS // ESP32"
+        } else {
+            "RIIL // FIELD"
+        }
+    } else if s.sim.running {
+        "SITL // RUN"
+    } else {
+        "SITL // RUST"
+    };
+
+    let scrubber_pct = if let Some(r) = s.active_latest() {
+        if s.sim.duration > 0.0 && (s.sim.running || src == "sitl" || s.sim.target == "hils") {
+            ((r.t / s.sim.duration) * 100.0).clamp(0.0, 100.0)
+        } else if s.esp.online {
+            ((r.seq % 100) as f64).clamp(4.0, 100.0)
+        } else {
+            12.0
+        }
+    } else {
+        8.0
+    };
+
+    let is_live_stream = s.sim.running || s.esp.online;
     let theme = s.theme;
     let (host_label, mob_conn_lbl) = if is_direct {
         ("Direct MQTT", "MQTT")
@@ -62,12 +89,42 @@ pub fn Topbar() -> Element {
             div { class: "brand-group",
                 div { class: "brand-badge", aria_hidden: "true", IcoFlame {} }
                 div {
-                    h1 { class: "brand-title",
-                        "Karhutla Edge-IoT"
-                        span { class: "brand-title-ext", " — Pusat Telemetri & Kendali" }
+                    h1 { class: "brand-title crt-aberration",
+                        "KARHUTLA EDGE-IOT"
+                        span { class: "brand-title-ext", " — TELEMETRI & KENDALI" }
                     }
                     p { class: "brand-sub",
-                        "Monitor Real-time SITL, HILS & Node Lapangan • Broker Port 6669"
+                        "MONITOR SITL, HILS & NODE LAPANGAN • BROKER :{port}"
+                    }
+                }
+            }
+
+            div { class: "smpte-rail", aria_hidden: "true",
+                div { class: "smpte-bars",
+                    span { class: "sb-silver" }
+                    span { class: "sb-yellow" }
+                    span { class: "sb-cyan" }
+                    span { class: "sb-green" }
+                    span { class: "sb-magenta" }
+                    span { class: "sb-red" }
+                    span { class: "sb-blue" }
+                }
+                div { class: "smpte-meta-row",
+                    span { class: "smpte-tag", "{broadcast_tag}" }
+                    div {
+                        class: "vu-bars topbar-vu",
+                        "data-live": if is_live_stream { "true" } else { "false" },
+                        aria_hidden: "true",
+                        span { class: "vu-b1" }
+                        span { class: "vu-b2" }
+                        span { class: "vu-b3" }
+                        span { class: "vu-b4" }
+                    }
+                    div { class: "smpte-scrub-track",
+                        div {
+                            class: "smpte-scrub-fill",
+                            style: "inline-size: {scrubber_pct:.1}%;",
+                        }
                     }
                 }
             }
@@ -92,8 +149,8 @@ pub fn Topbar() -> Element {
                         r#type: "button",
                         class: "chip-btn theme-btn",
                         aria_pressed: if theme == ThemePref::Light { "true" } else { "false" },
-                        aria_label: "Tema Proyektor Terang",
-                        title: "Tema Proyektor Terang",
+                        aria_label: "Tema Proyektor Bersih (Terang)",
+                        title: "Mode Proyektor Bersih untuk ruangan terang",
                         onclick: move |_| set_theme(state, ThemePref::Light),
                         IcoSun {}
                         span { class: "topbar-btn-lbl", "Proyektor" }
@@ -102,11 +159,11 @@ pub fn Topbar() -> Element {
                         r#type: "button",
                         class: "chip-btn theme-btn",
                         aria_pressed: if theme == ThemePref::Dark { "true" } else { "false" },
-                        aria_label: "Tema Gelap Laboratorium",
-                        title: "Tema Gelap Laboratorium",
+                        aria_label: "Tema CRT Broadcast (Gelap)",
+                        title: "Mode CRT Broadcast Artistik",
                         onclick: move |_| set_theme(state, ThemePref::Dark),
                         IcoMoon {}
-                        span { class: "topbar-btn-lbl", "Gelap" }
+                        span { class: "topbar-btn-lbl", "CRT" }
                     }
                     button {
                         r#type: "button",
@@ -148,6 +205,28 @@ pub fn Topbar() -> Element {
                     IcoServer {}
                     span { class: "topbar-btn-lbl", "{host_label}" }
                     span { class: "mob-only-lbl", "{mob_conn_lbl}" }
+                }
+
+                button {
+                    r#type: "button",
+                    class: "chip-btn",
+                    id: "btn-open-hub",
+                    aria_label: "Kembali ke Hub 4-Layar Utama",
+                    title: "Kembali ke Hub 4-Layar Utama (Video, Flash, Live, Analisis Log)",
+                    onclick: move |_| view.set(AppView::Home),
+                    span { class: "topbar-btn-lbl", "Hub 4-Layar" }
+                    span { class: "mob-only-lbl", "Hub" }
+                }
+
+                button {
+                    r#type: "button",
+                    class: "chip-btn",
+                    id: "btn-open-docs",
+                    aria_label: "Buka Arsip Video Dokumentasi Karhutla",
+                    title: "Buka Arsip Video Dokumentasi Karhutla",
+                    onclick: move |_| state.write().docs_modal_open = true,
+                    span { class: "topbar-btn-lbl", "Dokumenter" }
+                    span { class: "mob-only-lbl", "Video" }
                 }
 
                 button {

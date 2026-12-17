@@ -1,4 +1,5 @@
 use crate::components::icons::{IcoClock, IcoCloud, IcoFan, IcoFlask, IcoFsm, IcoPulse};
+use crate::media::media_for_state;
 use crate::state::{abbr_help_map, describe_fan_state, format_clock, format_time_s, AbbrPopoverState, AppState};
 use dioxus::prelude::*;
 
@@ -28,7 +29,7 @@ fn open_abbr_help(mut state: Signal<AppState>, key: &'static str, evt: MouseEven
 
 #[component]
 pub fn KpiGrid() -> Element {
-    let state = use_context::<Signal<AppState>>();
+    let mut state = use_context::<Signal<AppState>>();
     let s = state.read();
     let src = s.active_source();
     let src_tag = if src == "esp32" { "ESP32" } else { "SITL" };
@@ -301,19 +302,58 @@ pub fn KpiGrid() -> Element {
             )
         };
     let duty_pct = row.map(|r| r.duty.clamp(0.0, 100.0)).unwrap_or(0.0);
+    let broadcast_media = media_for_state(&state_text, row.is_some());
+    let seq_pad = format!("{:04}", row.map(|r| r.seq).unwrap_or(0));
     drop(s);
 
     rsx! {
         section { class: "kpi-grid", aria_label: "Indikator Utama Sensor dan Aktuator",
-            // 1. State FSM & Mode
+            // 1. State FSM & Mode + 4:3 CRT Archival Karhutla Field Monitor
             article { class: "kpi-card", id: "card-state", "data-primary": "true", "data-tone": "{state_tone}",
                 header {
-                    span { "State FSM & Mode" }
+                    span { "State FSM & Monitor Lapangan" }
                     span { class: "pill-badge", id: "kpi-src-tag", "{src_tag}" }
                 }
-                div { id: "kpi-state-wrap", class: "kpi-value kpi-state-wrap {state_color_class}",
-                    IcoFsm { state: fsm_icon_key }
-                    span { id: "kpi-state", class: "kpi-state-text", "{state_text}" }
+                div { class: "state-stage-row",
+                    div { id: "kpi-state-wrap", class: "kpi-value kpi-state-wrap crt-aberration {state_color_class}",
+                        IcoFsm { state: fsm_icon_key }
+                        span { id: "kpi-state", class: "kpi-state-text", "{state_text}" }
+                    }
+                    button {
+                        r#type: "button",
+                        class: "crt-feed-window",
+                        "data-tone": "{broadcast_media.slate_tone}",
+                        title: "Klik untuk membuka Arsip Video Dokumentasi Karhutla",
+                        aria_label: "Buka Arsip Video Dokumentasi Karhutla",
+                        onclick: move |_| {
+                            let mut w = state.write();
+                            w.docs_modal_open = true;
+                        },
+                        img {
+                            class: "crt-feed-still",
+                            src: broadcast_media.still,
+                            alt: "{broadcast_media.caption}",
+                        }
+                        svg {
+                            class: "crt-kinetic-stroke",
+                            view_box: "0 0 120 80",
+                            preserve_aspect_ratio: "none",
+                            "aria-hidden": "true",
+                            path {
+                                d: "M 6 62 Q 36 18 72 44 T 114 20",
+                                fill: "none",
+                            }
+                        }
+                        span { class: "crt-scan-beam", aria_hidden: "true" }
+                        div { class: "crt-feed-osd",
+                            span { class: "crt-rec-pill",
+                                span { class: "crt-rec-dot", aria_hidden: "true" }
+                                "LIVE"
+                            }
+                            span { class: "crt-seq-mini", "#{seq_pad}" }
+                        }
+                        div { class: "crt-feed-caption", "▶ {broadcast_media.channel}" }
+                    }
                 }
                 footer {
                     span { class: "kpi-atom", "Mode: " strong { id: "kpi-mode", "{mode_text}" } }

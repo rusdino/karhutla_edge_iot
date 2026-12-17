@@ -2,6 +2,8 @@ use crate::actions::{
     execute_confirmed_action, persist_prefs, send_actuator_cmd, switch_backend_target,
 };
 use crate::components::icons::IcoChevron;
+use crate::home_launcher::AppView;
+use crate::media::{archival_stills, documentary_clips};
 use crate::state::AppState;
 use crate::transport::BackendTarget;
 use dioxus::prelude::*;
@@ -11,10 +13,19 @@ pub fn ModalsAndOverlays() -> Element {
     let mut state = use_context::<Signal<AppState>>();
     let target = use_context::<Signal<BackendTarget>>();
     let live_task = use_context::<Signal<Option<dioxus::dioxus_core::Task>>>();
+    let mut view = use_context::<Signal<AppView>>();
+    let docs_open_sig = use_memo(move || state.read().docs_modal_open);
+    use_effect(move || {
+        if docs_open_sig() {
+            let _ = dioxus::document::eval("window.__karhutlaAudioMgr?.stopAll()");
+        }
+    });
     let s = state.read();
 
     let confirm_modal = s.confirm_modal.clone();
     let help_open = s.help_open;
+    let docs_open = s.docs_modal_open;
+    let active_clip_idx = s.active_doc_clip;
     let conn_open = s.conn_modal_open;
     let abbr_pop = s.abbr_popover.clone();
     let toasts = s.toasts.clone();
@@ -481,6 +492,104 @@ pub fn ModalsAndOverlays() -> Element {
                                         }
                                     },
                                     "Terapkan Koneksi"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Documentary Video & Indonesian Karhutla Archive Theater Modal
+        if docs_open {
+            {
+                let clips = documentary_clips();
+                let cur_i = active_clip_idx % clips.len();
+                let clip = clips[cur_i];
+                let stills = archival_stills();
+                rsx! {
+                    div {
+                        class: "modal-backdrop",
+                        role: "presentation",
+                        onclick: move |_| state.write().docs_modal_open = false,
+                        div {
+                            id: "docs-dialog",
+                            class: "confirm-modal help-modal docs-modal",
+                            role: "dialog",
+                            aria_modal: "true",
+                            aria_labelledby: "docs-title",
+                            onclick: move |e| e.stop_propagation(),
+                            div { class: "help-head",
+                                h2 { id: "docs-title", class: "panel-title", "Arsip Video & Dokumentasi Karhutla" }
+                                button {
+                                    r#type: "button",
+                                    class: "chip-btn",
+                                    id: "docs-close",
+                                    onclick: move |_| state.write().docs_modal_open = false,
+                                    "Tutup"
+                                }
+                            }
+
+                            div { class: "docs-player-stage",
+                                video {
+                                    key: "modal-{clip.id}",
+                                    class: "docs-video-el",
+                                    src: clip.video,
+                                    poster: clip.poster,
+                                    controls: true,
+                                    autoplay: true,
+                                    r#loop: true,
+                                    muted: true,
+                                    playsinline: true,
+                                }
+                                div { class: "docs-player-meta",
+                                    h3 { class: "docs-clip-title", "{clip.headline}" }
+                                    span { class: "smpte-tag", "{clip.code} • {clip.location_tag}" }
+                                    p { class: "docs-clip-desc", "{clip.subtitle}" }
+                                    p { class: "docs-clip-credit", "Sumber: {clip.source_credit}" }
+                                }
+                            }
+
+                            div { class: "docs-clip-tabs", role: "tablist", aria_label: "Pilih Rekaman Video Karhutla",
+                                for (i, c) in clips.iter().enumerate() {
+                                    button {
+                                        r#type: "button",
+                                        key: "{c.id}",
+                                        role: "tab",
+                                        aria_selected: if i == cur_i { "true" } else { "false" },
+                                        class: "chip-btn intro-chapter-btn",
+                                        "data-active": if i == cur_i { "true" } else { "false" },
+                                        onclick: move |_| state.write().active_doc_clip = i,
+                                        "[{c.chapter_num}] {c.headline}"
+                                    }
+                                }
+                            }
+
+                            div { class: "docs-still-strip", aria_label: "Arsip Foto Karhutla Indonesia",
+                                for (ch, title_s, img_asset, credit_s) in stills.iter() {
+                                    figure { class: "docs-still-card", title: "{credit_s}",
+                                        img { src: *img_asset, alt: "{title_s}" }
+                                        figcaption { "{ch} • {title_s}" }
+                                    }
+                                }
+                            }
+
+                            div { class: "modal-actions",
+                                button {
+                                    r#type: "button",
+                                    class: "cmd-btn btn-primary",
+                                    id: "btn-docs-play-intro",
+                                    onclick: move |_| {
+                                        state.write().docs_modal_open = false;
+                                        view.set(AppView::Intro);
+                                    },
+                                    "Putar Intro Cinema Cepat"
+                                }
+                                button {
+                                    r#type: "button",
+                                    class: "chip-btn",
+                                    onclick: move |_| state.write().docs_modal_open = false,
+                                    "Kembali ke Dashboard"
                                 }
                             }
                         }

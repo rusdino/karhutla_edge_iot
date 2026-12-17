@@ -27,16 +27,16 @@ impl ThemePref {
 
     pub fn short_label(&self) -> &'static str {
         match self {
-            ThemePref::Light => "Terang",
-            ThemePref::Dark => "Gelap",
+            ThemePref::Light => "Proyektor",
+            ThemePref::Dark => "CRT",
             ThemePref::System => "Sistem",
         }
     }
 
     pub fn full_label(&self) -> &'static str {
         match self {
-            ThemePref::Light => "Proyektor",
-            ThemePref::Dark => "Gelap",
+            ThemePref::Light => "Proyektor Bersih",
+            ThemePref::Dark => "CRT Broadcast",
             ThemePref::System => "Sistem",
         }
     }
@@ -232,7 +232,7 @@ pub struct StoredPrefs {
 impl Default for StoredPrefs {
     fn default() -> Self {
         Self {
-            theme: ThemePref::System,
+            theme: ThemePref::Dark,
             preset: PresetKind::Demo,
             layers: LayerVisibility::for_preset(PresetKind::Demo),
             view_mode: ViewMode::Auto,
@@ -375,6 +375,8 @@ pub struct AppState {
     pub sim_config_expanded: bool,
     pub mob_tray_open: bool,
     pub help_open: bool,
+    pub docs_modal_open: bool,
+    pub active_doc_clip: usize,
     pub conn_modal_open: bool,
 
     pub is_embedded_host: bool,
@@ -455,8 +457,8 @@ impl Default for AppState {
             layers: LayerVisibility::for_preset(PresetKind::Demo),
             window_sec: 300,
             zoom_y: false,
-            theme: ThemePref::System,
-            system_dark: false,
+            theme: ThemePref::Dark,
+            system_dark: true,
             single_key_shortcuts: true,
             autoscroll_mqtt: true,
 
@@ -464,6 +466,8 @@ impl Default for AppState {
             sim_config_expanded: false,
             mob_tray_open: false,
             help_open: false,
+            docs_modal_open: false,
+            active_doc_clip: 0,
             conn_modal_open: false,
 
             is_embedded_host: cfg!(feature = "desktop"),

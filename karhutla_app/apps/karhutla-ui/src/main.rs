@@ -3,6 +3,7 @@ mod chart_model;
 mod components;
 mod direct_mqtt;
 mod home_launcher;
+mod media;
 mod state;
 mod transport;
 
@@ -10,17 +11,21 @@ use crate::actions::{
     apply_preset, on_click_start_sim, reload_snapshot, request_actuator_cmd,
     spawn_live_subscriber, toggle_pause_resume,
 };
+use crate::components::broadcast_footer::BroadcastFooter;
 use crate::components::chart_svg::ChartPanel;
 use crate::components::control_rail::ControlRail;
+use crate::components::intro_reel::IntroReel;
 use crate::components::kpi_grid::KpiGrid;
+use crate::components::log_analyzer::LogAnalyzerWorkspace;
 use crate::components::mobile_dock::MobileDock;
 use crate::components::modals::ModalsAndOverlays;
 use crate::components::safety_callout::SafetyCallout;
 use crate::components::topbar::Topbar;
 use crate::home_launcher::{
-    refresh_wifi_guard, AppView, HomeLauncher, ServerOnlyConsole, WifiGuardState,
+    refresh_wifi_guard, AppView, FlasherWorkspace, HomeLauncher, ServerOnlyConsole, WifiGuardState,
     WifiPowerSaveBanner,
 };
+use crate::media::media_for_state;
 use crate::state::{now_ms, AppState, PresetKind, ThemePref};
 use crate::transport::{
     apply_dom_theme, load_connection_prefs, load_prefs, sleep_ms, BackendTarget,
@@ -91,13 +96,33 @@ fn App() -> Element {
     let mut live_task = use_context_provider(|| {
         Signal::new(None::<dioxus::dioxus_core::Task>)
     });
-    let mut view = use_signal(|| {
-        if cfg!(feature = "desktop") {
+    let initial_view = {
+        #[cfg(feature = "desktop")]
+        {
             AppView::Home
-        } else {
-            AppView::Dashboard
         }
-    });
+        #[cfg(not(feature = "desktop"))]
+        {
+            #[cfg(feature = "web")]
+            {
+                let qs = web_sys::window()
+                    .and_then(|w| w.location().search().ok())
+                    .unwrap_or_default();
+                if qs.contains("view=dashboard") {
+                    AppView::Dashboard
+                } else if qs.contains("view=hub") {
+                    AppView::Home
+                } else {
+                    AppView::Intro
+                }
+            }
+            #[cfg(not(feature = "web"))]
+            {
+                AppView::Intro
+            }
+        }
+    };
+    let view = use_context_provider(|| Signal::new(initial_view));
 
     // React ONLY when theme preference changes
     let theme_pref = use_memo(move || state.read().theme);
@@ -171,6 +196,8 @@ fn App() -> Element {
                         s.confirm_modal = None;
                     } else if s.abbr_popover.is_some() {
                         s.abbr_popover = None;
+                    } else if s.docs_modal_open {
+                        s.docs_modal_open = false;
                     } else if s.conn_modal_open {
                         s.conn_modal_open = false;
                     } else if s.help_open {
@@ -183,7 +210,14 @@ fn App() -> Element {
                     continue;
                 }
 
-                if state.read().confirm_modal.is_some() || state.read().conn_modal_open {
+                if *view.peek() != AppView::Dashboard {
+                    continue;
+                }
+
+                if state.read().confirm_modal.is_some()
+                    || state.read().conn_modal_open
+                    || state.read().docs_modal_open
+                {
                     continue;
                 }
 
@@ -252,32 +286,55 @@ fn App() -> Element {
         });
     });
 
+    let slate_tone = use_memo(move || {
+        let s = state.read();
+        match s.active_latest() {
+            None => "idle",
+            Some(r) => match r.state.as_str() {
+                "WASPADA" => "warn",
+                "BAHAYA" => "danger",
+                "FAILSAFE" => "fault",
+                _ => "ok",
+            },
+        }
+    });
+    let current_slate = slate_tone();
+    let current_view = view();
+    let is_intro = current_view == AppView::Intro;
+    let is_fullstage = matches!(current_view, AppView::Intro | AppView::Home);
+
     rsx! {
+        GlobalFontStyles {}
         document::Stylesheet { href: KARHUTLA_CSS }
         div {
-            class: "app-root",
+            class: if is_fullstage { "app-root app-root-intro" } else { "app-root" },
+            "data-slate": "{current_slate}",
+            if !is_intro {
+                CrtBackdrop { slate: current_slate }
+            }
+            if is_intro {
+                div { class: "crt-scanlines", aria_hidden: "true" }
+            }
             a { href: "#control-panel", class: "skip-link", "Lompat ke Panel Kontrol" }
             ModalsAndOverlays {}
             match view() {
+                AppView::Intro => rsx! {
+                    IntroReel {}
+                },
                 AppView::Home => rsx! {
                     HomeLauncher { view }
                 },
                 AppView::ServerOnly => rsx! {
                     ServerOnlyConsole { view }
                 },
+                AppView::Flasher => rsx! {
+                    FlasherWorkspace { view }
+                },
+                AppView::LogAnalyzer => rsx! {
+                    LogAnalyzerWorkspace { view }
+                },
                 AppView::Dashboard => rsx! {
                     div { class: "page-frame",
-                        if cfg!(feature = "desktop") {
-                            div { class: "home-back-bar",
-                                span { "Mode: Dashboard Telemetri & Kendali" }
-                                button {
-                                    r#type: "button",
-                                    class: "chip-btn",
-                                    onclick: move |_| view.set(AppView::Home),
-                                    "← Home Launcher & Flasher"
-                                }
-                            }
-                        }
                         Topbar {}
                         WifiPowerSaveBanner { require_local_host: true }
                         SafetyCallout {}
@@ -288,10 +345,35 @@ fn App() -> Element {
                                 ControlRail {}
                             }
                         }
+                        BroadcastFooter {}
                     }
                     MobileDock {}
                 },
             }
+        }
+    }
+}
+
+#[component]
+fn GlobalFontStyles() -> Element {
+    let font_css = use_hook(media::font_face_css);
+    rsx! {
+        style { "{font_css}" }
+    }
+}
+
+#[component]
+fn CrtBackdrop(slate: &'static str) -> Element {
+    let m = match slate {
+        "warn" => media_for_state("WASPADA", true),
+        "danger" => media_for_state("BAHAYA", true),
+        "fault" => media_for_state("FAILSAFE", true),
+        "ok" => media_for_state("NORMAL", true),
+        _ => media_for_state("STANDBY", false),
+    };
+    rsx! {
+        div { class: "crt-backdrop", aria_hidden: "true",
+            img { src: m.still, alt: "{m.caption}" }
         }
     }
 }

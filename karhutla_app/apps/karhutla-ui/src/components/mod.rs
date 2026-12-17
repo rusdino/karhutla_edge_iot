@@ -1,7 +1,10 @@
+pub mod broadcast_footer;
 pub mod chart_svg;
 pub mod control_rail;
 pub mod icons;
+pub mod intro_reel;
 pub mod kpi_grid;
+pub mod log_analyzer;
 pub mod mobile_dock;
 pub mod modals;
 pub mod safety_callout;
