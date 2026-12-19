@@ -15,7 +15,10 @@ pub mod record;
 pub mod rtc;
 pub mod tuning;
 
-pub use tuning::{TuningMode, TuningParams, PARAMS_PART_OFFSET, PARAMS_PART_SIZE, PARAMS_RECORD_SIZE};
+pub use tuning::{
+    clamp_buzzer_hz, TuningMode, TuningParams, BUZZER_HZ_DEFAULT, BUZZER_HZ_MAX, BUZZER_HZ_MIN,
+    PARAMS_PART_OFFSET, PARAMS_PART_SIZE, PARAMS_RECORD_SIZE,
+};
 
 pub mod cfg {
     // ---- Jaringan ----

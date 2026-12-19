@@ -75,6 +75,7 @@ proptest! {
                     kf_r: r_raw,
                     lead_s: lead_raw,
                     w_gas: w_raw,
+                    buzzer_hz: BUZZER_HZ_DEFAULT,
                 });
             }
 
@@ -152,13 +153,15 @@ proptest! {
         kf_r in arb_any_f32(),
         lead_s in arb_any_f32(),
         w_gas in arb_any_f32(),
+        buzzer_hz in any::<u32>(),
         raw_fuzz in prop::array::uniform32(any::<u8>()),
     ) {
-        let p = TuningParams { kf_q, kf_r, lead_s, w_gas }.clamped();
+        let p = TuningParams { kf_q, kf_r, lead_s, w_gas, buzzer_hz }.clamped();
         prop_assert!(p.kf_q.is_finite() && (0.01..=2.00).contains(&p.kf_q));
         prop_assert!(p.kf_r.is_finite() && (4.0..=200.0).contains(&p.kf_r));
         prop_assert!(p.lead_s.is_finite() && (0.0..=20.0).contains(&p.lead_s));
         prop_assert!(p.w_gas.is_finite() && (0.0..=1.50).contains(&p.w_gas));
+        prop_assert!((BUZZER_HZ_MIN..=BUZZER_HZ_MAX).contains(&p.buzzer_hz));
 
         let mut buf = [0u8; PARAMS_RECORD_SIZE];
         p.encode(&mut buf);
@@ -169,6 +172,7 @@ proptest! {
             prop_assert!(decoded.kf_r.is_finite() && (4.0..=200.0).contains(&decoded.kf_r));
             prop_assert!(decoded.lead_s.is_finite() && (0.0..=20.0).contains(&decoded.lead_s));
             prop_assert!(decoded.w_gas.is_finite() && (0.0..=1.50).contains(&decoded.w_gas));
+            prop_assert!((BUZZER_HZ_MIN..=BUZZER_HZ_MAX).contains(&decoded.buzzer_hz));
         }
     }
 

@@ -159,6 +159,7 @@ fn dto_to_core_params(p: TuningParamsDto) -> karhutla_core::TuningParams {
         kf_r: p.kf_r as f32,
         lead_s: p.lead_s as f32,
         w_gas: p.w_gas as f32,
+        buzzer_hz: p.buzzer_hz,
     }
 }
 
@@ -397,7 +398,10 @@ impl KarhutlaEngine {
 
     pub async fn apply_tuning(&self, req: TuningRequest) -> Result<TuningState, String> {
         let action = req.action.trim().to_ascii_lowercase();
-        if !matches!(action.as_str(), "tune" | "commit" | "unlock" | "revert" | "reset") {
+        if !matches!(
+            action.as_str(),
+            "tune" | "commit" | "unlock" | "revert" | "reset" | "test_buzzer" | "test_buzzer_off"
+        ) {
             return Err(format!("Aksi tuning tidak dikenal: {}", req.action));
         }
         let needs_params = action == "tune" || action == "commit";
@@ -407,6 +411,16 @@ impl KarhutlaEngine {
             (false, _) => None,
         };
         let online = self.inner.lock().unwrap().esp_online;
+        if matches!(action.as_str(), "test_buzzer" | "test_buzzer_off") {
+            if !online {
+                return Err("ESP32 offline — hubungkan ESP32 untuk tes bunyi buzzer.".to_string());
+            }
+            let wire = TuningParamsDto::format_cfg_payload(&action, None)
+                .ok_or_else(|| "Payload tes buzzer tidak valid.".to_string())?;
+            self.publish_raw(topics::T_CFG_SET, &wire, QoS::AtMostOnce, false)
+                .await?;
+            return Ok(self.inner.lock().unwrap().tuning.clone());
+        }
         if !online {
             if action == "commit" || action == "reset" {
                 return Err(

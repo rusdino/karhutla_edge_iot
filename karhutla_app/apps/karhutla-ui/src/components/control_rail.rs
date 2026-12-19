@@ -553,10 +553,10 @@ pub fn ControlRail() -> Element {
                 }
             }
 
-            // 3b. KALMAN & BOBOT FUSI (RAM tuning / Flash fixed)
+            // 3b. KALMAN, FUSI & FREKUENSI BUZZER (RAM tuning / Flash fixed)
             details { id: "drawer-tuning", class: "panel-card drawer-card",
                 summary {
-                    span { "Kalman & Bobot Fusi" }
+                    span { "Kalman, Fusi & Buzzer" }
                     span { class: "summary-trail",
                         if is_fixed && tuning_saved {
                             span { class: "pill-badge", "FIXED (Flash)" }
@@ -673,6 +673,43 @@ pub fn ControlRail() -> Element {
                                 },
                             }
                         }
+                        div { class: "tuning-row",
+                            div { class: "tuning-row-head",
+                                span { "Frekuensi Piezo (BUZZER_HZ)" }
+                                span { class: "tuning-val", {format!("{} Hz", tuning_draft.buzzer_hz)} }
+                            }
+                            input {
+                                r#type: "range", min: "500", max: "6000", step: "50",
+                                value: "{tuning_draft.buzzer_hz}",
+                                disabled: is_fixed || tuning_busy,
+                                oninput: move |e| {
+                                    if let Ok(v) = e.value().parse::<u32>() {
+                                        let mut w = state.write();
+                                        w.tuning_draft.buzzer_hz = v;
+                                        w.tuning_dirty = true;
+                                    }
+                                },
+                                onchange: move |_| {
+                                    let p = state.read().tuning_draft;
+                                    dispatch_tuning(state, target, TuningRequest { action: "tune".into(), params: Some(p) }, None);
+                                },
+                            }
+                            div { class: "tuning-actions",
+                                button {
+                                    r#type: "button", class: "cmd-btn",
+                                    disabled: !tuning_esp_online || tuning_busy,
+                                    onclick: move |_| {
+                                        dispatch_tuning(
+                                            state,
+                                            target,
+                                            TuningRequest { action: "test_buzzer".into(), params: None },
+                                            Some("Tes bunyi piezo aktif (2,5 dtk).".to_string()),
+                                        );
+                                    },
+                                    "Tes Bunyi (2,5 dtk)"
+                                }
+                            }
+                        }
                     }
                     div { class: "tuning-actions",
                         if is_fixed {
@@ -708,9 +745,10 @@ pub fn ControlRail() -> Element {
                                 r#type: "button", class: "cmd-btn",
                                 disabled: tuning_busy,
                                 onclick: move |_| {
-                                    let p = TuningParamsDto::recommended_riil();
+                                    let mut p = TuningParamsDto::recommended_riil();
                                     {
                                         let mut w = state.write();
+                                        p.buzzer_hz = w.tuning_draft.buzzer_hz;
                                         w.tuning_draft = p;
                                     }
                                     dispatch_tuning(state, target, TuningRequest { action: "tune".into(), params: Some(p) }, None);

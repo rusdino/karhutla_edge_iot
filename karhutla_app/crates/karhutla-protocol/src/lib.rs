@@ -471,21 +471,51 @@ pub enum TuningMode {
     Tuning,
 }
 
+pub const BUZZER_HZ_DEFAULT: u32 = 3000;
+pub const BUZZER_HZ_MIN: u32 = 500;
+pub const BUZZER_HZ_MAX: u32 = 6000;
+
+fn default_buzzer_hz() -> u32 {
+    BUZZER_HZ_DEFAULT
+}
+
+pub fn clamp_buzzer_hz(hz: u32) -> u32 {
+    if hz == 0 {
+        BUZZER_HZ_DEFAULT
+    } else {
+        hz.clamp(BUZZER_HZ_MIN, BUZZER_HZ_MAX)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct TuningParamsDto {
     pub kf_q: f64,
     pub kf_r: f64,
     pub lead_s: f64,
     pub w_gas: f64,
+    #[serde(default = "default_buzzer_hz")]
+    pub buzzer_hz: u32,
 }
 
 impl TuningParamsDto {
     pub const fn factory_default() -> Self {
-        Self { kf_q: 0.25, kf_r: 36.0, lead_s: 15.0, w_gas: 0.30 }
+        Self {
+            kf_q: 0.25,
+            kf_r: 36.0,
+            lead_s: 15.0,
+            w_gas: 0.30,
+            buzzer_hz: BUZZER_HZ_DEFAULT,
+        }
     }
 
     pub const fn recommended_riil() -> Self {
-        Self { kf_q: 0.15, kf_r: 49.0, lead_s: 7.0, w_gas: 0.75 }
+        Self {
+            kf_q: 0.15,
+            kf_r: 49.0,
+            lead_s: 7.0,
+            w_gas: 0.75,
+            buzzer_hz: BUZZER_HZ_DEFAULT,
+        }
     }
 
     pub fn format_cfg_payload(action: &str, params: Option<TuningParamsDto>) -> Option<String> {
@@ -502,6 +532,7 @@ impl TuningParamsDto {
             kf_r: f(self.kf_r, d.kf_r, 4.0, 200.0),
             lead_s: f(self.lead_s, d.lead_s, 0.0, 20.0),
             w_gas: f(self.w_gas, d.w_gas, 0.0, 1.50),
+            buzzer_hz: clamp_buzzer_hz(self.buzzer_hz),
         }
     }
 }
@@ -515,12 +546,18 @@ impl Default for TuningParamsDto {
 /// Build the `karhutla/cfg/set` wire payload for an action.
 pub fn format_cfg_payload(action: &str, params: Option<TuningParamsDto>) -> Option<String> {
     let fmt = |tag: &str, p: TuningParamsDto| {
-        format!("{tag}:{:.3},{:.2},{:.2},{:.3}", p.kf_q, p.kf_r, p.lead_s, p.w_gas)
+        let p = p.clamped();
+        format!(
+            "{tag}:{:.3},{:.2},{:.2},{:.3},{}",
+            p.kf_q, p.kf_r, p.lead_s, p.w_gas, p.buzzer_hz
+        )
     };
     match action {
         "unlock" => Some("UNLOCK".to_string()),
         "revert" => Some("REVERT".to_string()),
         "reset" => Some("RESET".to_string()),
+        "test_buzzer" => Some("TEST_BUZZER".to_string()),
+        "test_buzzer_off" => Some("TEST_BUZZER_OFF".to_string()),
         "tune" => params.map(|p| fmt("TUNE", p)),
         "commit" => params.map(|p| fmt("COMMIT", p)),
         _ => None,
@@ -574,11 +611,17 @@ pub fn parse_cfg_state(payload: &str) -> Option<TuningState> {
     };
     let d = TuningParamsDto::factory_default();
     let g = |k: &str, dv: f64| v.get(k).and_then(Value::as_f64).unwrap_or(dv);
+    let buzzer_hz = v
+        .get("buzzer_hz")
+        .and_then(Value::as_u64)
+        .map(|hz| hz.min(u32::MAX as u64) as u32)
+        .unwrap_or(d.buzzer_hz);
     let params = TuningParamsDto {
         kf_q: g("kf_q", d.kf_q),
         kf_r: g("kf_r", d.kf_r),
         lead_s: g("lead_s", d.lead_s),
         w_gas: g("w_gas", d.w_gas),
+        buzzer_hz,
     }
     .clamped();
     Some(TuningState {
@@ -596,11 +639,36 @@ mod tuning_tests {
 
     #[test]
     fn clamp_and_format() {
-        let p = TuningParamsDto { kf_q: 99.0, kf_r: 0.0, lead_s: -3.0, w_gas: f64::NAN }.clamped();
-        assert_eq!(p, TuningParamsDto { kf_q: 2.0, kf_r: 4.0, lead_s: 0.0, w_gas: 0.30 });
-        let r = TuningParamsDto::recommended_riil();
-        assert_eq!(format_cfg_payload("tune", Some(r)).unwrap(), "TUNE:0.150,49.00,7.00,0.750");
-        assert_eq!(format_cfg_payload("commit", Some(r)).unwrap(), "COMMIT:0.150,49.00,7.00,0.750");
+        let p = TuningParamsDto {
+            kf_q: 99.0,
+            kf_r: 0.0,
+            lead_s: -3.0,
+            w_gas: f64::NAN,
+            buzzer_hz: 99999,
+        }
+        .clamped();
+        assert_eq!(
+            p,
+            TuningParamsDto {
+                kf_q: 2.0,
+                kf_r: 4.0,
+                lead_s: 0.0,
+                w_gas: 0.30,
+                buzzer_hz: BUZZER_HZ_MAX,
+            }
+        );
+        let mut r = TuningParamsDto::recommended_riil();
+        r.buzzer_hz = 2500;
+        assert_eq!(
+            format_cfg_payload("tune", Some(r)).unwrap(),
+            "TUNE:0.150,49.00,7.00,0.750,2500"
+        );
+        assert_eq!(
+            format_cfg_payload("commit", Some(r)).unwrap(),
+            "COMMIT:0.150,49.00,7.00,0.750,2500"
+        );
+        assert_eq!(format_cfg_payload("test_buzzer", None).unwrap(), "TEST_BUZZER");
+        assert_eq!(format_cfg_payload("test_buzzer_off", None).unwrap(), "TEST_BUZZER_OFF");
         assert_eq!(format_cfg_payload("unlock", None).unwrap(), "UNLOCK");
         assert_eq!(format_cfg_payload("tune", None), None);
         assert_eq!(format_cfg_payload("bogus", None), None);
@@ -612,6 +680,9 @@ mod tuning_tests {
         assert_eq!(t.mode, TuningMode::Tuning);
         assert_eq!(t.last_error.as_deref(), Some("x"));
         assert_eq!(t.params, TuningParamsDto::recommended_riil());
+
+        let t2 = parse_cfg_state(r#"{"mode":"FIXED","saved":true,"kf_q":0.15,"kf_r":49.0,"lead_s":7.0,"w_gas":0.75,"buzzer_hz":2750}"#).unwrap();
+        assert_eq!(t2.params.buzzer_hz, 2750);
     }
 }
 

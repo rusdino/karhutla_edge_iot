@@ -158,6 +158,12 @@ fn parse_cfg_req(p: &str) -> Option<CfgReq> {
     if p.eq_ignore_ascii_case("RESET") {
         return Some(CfgReq::Reset);
     }
+    if p.eq_ignore_ascii_case("TEST_BUZZER") {
+        return Some(CfgReq::TestBuzzer);
+    }
+    if p.eq_ignore_ascii_case("TEST_BUZZER_OFF") {
+        return Some(CfgReq::TestBuzzerOff);
+    }
     let (cmd, rest) = p.split_once(':')?;
     let mut it = rest.split(',');
     let mut v = [0f32; 4];
@@ -168,10 +174,17 @@ fn parse_cfg_req(p: &str) -> Option<CfgReq> {
         }
         *x = f;
     }
+    let buzzer_hz = match it.next() {
+        Some(raw_hz) => {
+            let hz: u32 = raw_hz.trim().parse().ok()?;
+            karhutla_core::clamp_buzzer_hz(hz)
+        }
+        None => crate::CURRENT_CFG.lock(|c| c.borrow().params.buzzer_hz),
+    };
     if it.next().is_some() {
         return None;
     }
-    let tp = TuningParams { kf_q: v[0], kf_r: v[1], lead_s: v[2], w_gas: v[3] };
+    let tp = TuningParams { kf_q: v[0], kf_r: v[1], lead_s: v[2], w_gas: v[3], buzzer_hz };
     if cmd.trim().eq_ignore_ascii_case("TUNE") {
         Some(CfgReq::Tune(tp))
     } else if cmd.trim().eq_ignore_ascii_case("COMMIT") {
@@ -187,15 +200,15 @@ async fn publish_cfg_state(out: &mut Out<'_, '_>, js: &mut [u8]) -> Result<(), (
         Some(e) => fmt_into(
             js,
             format_args!(
-                "{{\"mode\":\"{}\",\"saved\":{},\"kf_q\":{:.3},\"kf_r\":{:.2},\"lead_s\":{:.2},\"w_gas\":{:.3},\"err\":\"{}\"}}",
-                c.mode.as_str(), c.saved, c.params.kf_q, c.params.kf_r, c.params.lead_s, c.params.w_gas, e
+                "{{\"mode\":\"{}\",\"saved\":{},\"kf_q\":{:.3},\"kf_r\":{:.2},\"lead_s\":{:.2},\"w_gas\":{:.3},\"buzzer_hz\":{},\"err\":\"{}\"}}",
+                c.mode.as_str(), c.saved, c.params.kf_q, c.params.kf_r, c.params.lead_s, c.params.w_gas, c.params.buzzer_hz, e
             ),
         )?,
         None => fmt_into(
             js,
             format_args!(
-                "{{\"mode\":\"{}\",\"saved\":{},\"kf_q\":{:.3},\"kf_r\":{:.2},\"lead_s\":{:.2},\"w_gas\":{:.3}}}",
-                c.mode.as_str(), c.saved, c.params.kf_q, c.params.kf_r, c.params.lead_s, c.params.w_gas
+                "{{\"mode\":\"{}\",\"saved\":{},\"kf_q\":{:.3},\"kf_r\":{:.2},\"lead_s\":{:.2},\"w_gas\":{:.3},\"buzzer_hz\":{}}}",
+                c.mode.as_str(), c.saved, c.params.kf_q, c.params.kf_r, c.params.lead_s, c.params.w_gas, c.params.buzzer_hz
             ),
         )?,
     };

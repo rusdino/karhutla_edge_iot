@@ -58,14 +58,15 @@ flowchart LR
 | **MQ-135 (Gas)** | `AO` (Analog) | **`GPIO35`** (`ADC1_CH7`) | **Wajib** pembagi tegangan `10 kΩ / 20 kΩ` (`V_adc = AO × 2/3`) |
 | **RTC DS3231 / DS1307** | `SDA` / `SCL` | **`GPIO21`** / **`GPIO22`** | Bus I2C `0x68` (`100 kHz`), catu `3.3V`, baterai `CR2032` |
 | **Driver MOSFET + Kipas DC** | `Gate` | **`GPIO18`** (`PWM 25 kHz`) | Resistor seri `100 Ω` + *pull-down* `10 kΩ` ke `GND`; dioda flyback paralel kipas |
-| **Buzzer Aktif** | `+` (Signal) | **`GPIO23`** | Membunyikan 8 pola status FSM × kondisi flash penuh |
+| **Buzzer Pasif / Piezo** | `+` / `Signal` | **`GPIO23`** (`LEDC PWM`) | `Timer1 / Channel1`, 8-bit, *duty* `50%`, default **`3 kHz`** (dapat dituning **`500–6000 Hz`** & disimpan di Flash). Piezo kapasitif: seri `R 470 Ω–1 kΩ`. Buzzer pasif elektromagnetik / arus besar: **pakai driver MOSFET / NPN** + dioda *flyback* dari `5V` |
 | **LED Status FSM** | `Anoda` | **`GPIO25` / `26` / `27`** | Hijau (`25`), Kuning (`26`), Merah (`27`), masing-masing seri `R 220 Ω` ke `GND` |
 
 > [!CAUTION]
 > **Aturan Keselamatan Hardware:**
 > 1. Tegangan maksimum pin ADC ESP32 adalah **3,3 V**, sedangkan `Vo` Sharp (~3,6–4,5 V) dan `AO` MQ-135 (hingga 5 V) lebih tinggi. Pembagi tegangan `10 kΩ / 20 kΩ` wajib dipasang agar ESP32 tidak rusak.
 > 2. Gunakan **`GPIO34` & `GPIO35` (`ADC1`)** — jangan dipindah ke pin `ADC2` karena `ADC2` tidak dapat dibaca saat Wi-Fi ESP32 aktif.
-> 3. Satukan seluruh jalur **`GND`** (ESP32, catu daya `5V`/`12V` kipas, sensor, RTC, dan Source MOSFET).
+> 3. **Driver `GPIO23` (Buzzer Pasif / Piezo):** jangan menggerakkan buzzer elektromagnetik (`~16–50 Ω`) langsung dari `GPIO23` karena arus lonjakan (*~80–200 mA*) dapat menjatuhkan rel `3,3 V`, mengacaukan pembacaan `ADC1`, dan merusak pin. Gunakan **MOSFET (*logic-level*) / transistor NPN** (resistor seri *gate/base* + *pull-down* `10 kΩ` + dioda *flyback* paralel beban induktif) dari rel `5V`; untuk cakram piezo kapasitif murni, pasang resistor seri `470 Ω–1 kΩ`.
+> 4. Satukan seluruh jalur **`GND`** (ESP32, catu daya `5V`/`12V` kipas, sensor, RTC, dan Source MOSFET/driver buzzer).
 
 ### Kalibrasi Sensor Sebelum Dipakai di Lapangan
 1. **Sharp GP2Y1010AU0F:** ukur tegangan bersih (`DUST_V0`) di udara bersih dan sesuaikan faktor `DUST_SLOPE` terhadap alat ukur PM referensi.
@@ -169,7 +170,7 @@ config.py / core.py / plant.py / forecast.py / logger.py / dashboard.py / sitl.p
 
 - **Rust `no_std` + Embassy (`firmware/karhutla_esp32_rs/`):**
   - `control_task`: menjalankan rantai `Median3 → PM-proxy → Kalman2 → skor gas → FI → FSM → PWM LEDC 25 kHz` pada 1 Hz (mode `riil`) atau *lock-step* (mode `hils`, watchdog 5 detik). Saat MQTT putus, sampel otomatis dikirim ke antrean backup flash.
-  - `buzzer_task`: berjalan independen setiap 20 ms mengevaluasi `karhutla_core::buzzer::buzzer_on`.
+  - `buzzer_task`: berjalan independen setiap 20 ms mengevaluasi `karhutla_core::buzzer::buzzer_on` dan menggerakkan PWM LEDC `Timer1 / Channel1` (`GPIO23`, `500–6000 Hz`, default `3000 Hz`, *duty* `50%`). Frekuensi dapat dituning *live* dan diuji (`TEST_BUZZER` 2,5 detik) dari aplikasi, lalu disimpan permanen bersama parameter Kalman pada sektor Flash `0x3F_0000` (`KCFG` v2, kompatibel dengan catatan v1 lama).
   - `storage_rtc_task`: mengelola partisi flash `logs` (`0x150000`, `2,625 MiB`, kapasitas `43.008` sampel *append-only*), membaca/sinkronisasi RTC I2C (`GPIO21`/`22`, `0x68`), dan melayani sinkronisasi log CRC32 serta penghapusan dua fase (`META`, `GET`, `CLEAR`).
   - `wifi_task`, `net_task`, `mqtt_task`: mengelola Wi-Fi dengan failover otomatis (`TestingEsp3201` sebagai primer → `Hotspot LSKK` sebagai cadangan, jeda ulang 3 detik, dan kembali memprioritaskan SSID primer setelah koneksi terputus), TCP/IP `embassy-net`, *Last Will* (`karhutla/status`), heartbeat 1 Hz (`karhutla/hb`), dan topik `karhutla/log/*`. Kontrol lokal dan penyimpanan flash tetap berjalan meskipun Wi-Fi/MQTT putus.
 - **Fallback Native ESP-IDF (`firmware/karhutla_esp32/`):** memakai FreeRTOS + `framework = espidf` tanpa Arduino (`controlTask` & `buzzerTask` di Core 1, Wi-Fi/`esp_mqtt_client` di Core 0). Edit [config.h](firmware/karhutla_esp32/include/config.h) lalu jalankan `pio run -e hils -t upload` atau `pio run -e riil -t upload`.
@@ -191,6 +192,7 @@ Jika ingin memakai aplikasi pihak ketiga **IoT MQTT Panel** di Android:
 | Heartbeat & flash backup | `karhutla/hb` | JSON (`mode`, `rtc_ok`, `epoch_s`, `log_count`, `log_cap`, `log_full`) |
 | Status koneksi node | `karhutla/status` | `online` / `offline` (*retained Last Will*) |
 | Perintah override kipas | `karhutla/cmd` *(Publish)* | `AUTO`, `FORCE_MAX`, `FORCE_OFF`, atau `RESET` |
+| Tuning Kalman, fusi & buzzer | `karhutla/cfg/set` / `karhutla/cfg/state` | `UNLOCK`, `TUNE:q,r,lead,w[,hz]`, `COMMIT:q,r,lead,w[,hz]`, `REVERT`, `RESET`, `TEST_BUZZER`, `TEST_BUZZER_OFF` (state JSON retained) |
 
 </details>
 

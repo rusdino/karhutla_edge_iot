@@ -34,12 +34,14 @@ fn verify_tuning_params_clamped_all_f32() {
         kf_r: f32::from_bits(kani::any()),
         lead_s: f32::from_bits(kani::any()),
         w_gas: f32::from_bits(kani::any()),
+        buzzer_hz: kani::any(),
     }
     .clamped();
     assert!(p.kf_q.is_finite() && p.kf_q >= 0.01 && p.kf_q <= 2.00);
     assert!(p.kf_r.is_finite() && p.kf_r >= 4.0 && p.kf_r <= 200.0);
     assert!(p.lead_s.is_finite() && p.lead_s >= 0.0 && p.lead_s <= 20.0);
     assert!(p.w_gas.is_finite() && p.w_gas >= 0.0 && p.w_gas <= 1.50);
+    assert!(p.buzzer_hz >= BUZZER_HZ_MIN && p.buzzer_hz <= BUZZER_HZ_MAX);
 }
 
 #[kani::proof]
@@ -50,6 +52,7 @@ fn verify_tuning_params_decode_no_panic() {
         assert!(p.kf_r.is_finite() && p.kf_r >= 4.0 && p.kf_r <= 200.0);
         assert!(p.lead_s.is_finite() && p.lead_s >= 0.0 && p.lead_s <= 20.0);
         assert!(p.w_gas.is_finite() && p.w_gas >= 0.0 && p.w_gas <= 1.50);
+        assert!(p.buzzer_hz >= BUZZER_HZ_MIN && p.buzzer_hz <= BUZZER_HZ_MAX);
     }
 }
 

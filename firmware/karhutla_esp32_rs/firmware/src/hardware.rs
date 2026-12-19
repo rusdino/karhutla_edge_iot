@@ -12,6 +12,7 @@ use esp_hal::{
     Blocking,
 };
 use karhutla_core::{
+    clamp_buzzer_hz,
     rtc::{datetime_to_epoch_utc, decode_ds3231_regs, encode_ds3231_regs, epoch_utc_to_datetime},
     AlarmState,
 };
@@ -20,10 +21,12 @@ pub const DS3231_ADDR: u8 = 0x68;
 pub const FAN_FREQ_KHZ: u32 = 25;
 
 pub struct Actuators<'d> {
+    ledc: &'d Ledc<'d>,
     fan: Channel<'d, LowSpeed>,
     #[cfg(feature = "hils")]
     _ir_led: Output<'d>,
-    buzzer: Output<'d>,
+    buzzer: Channel<'d, LowSpeed>,
+    buzzer_hz: u32,
     led_g: Output<'d>,
     led_y: Output<'d>,
     led_r: Output<'d>,
@@ -39,11 +42,27 @@ impl<'d> Actuators<'d> {
         });
     }
 
-    /// `timer` must already be configured via [`Self::configure_timer`].
+    /// Configure LEDC Timer1 for the passive piezo buzzer (`500..=6000 Hz`, 8-bit).
+    pub fn configure_buzzer_timer(timer: &mut LedcTimer<'d, LowSpeed>, hz: u32) {
+        let hz = clamp_buzzer_hz(hz);
+        timer
+            .configure(timer::config::Config {
+                duty: timer::config::Duty::Duty8Bit,
+                clock_source: timer::LSClockSource::APBClk,
+                frequency: Rate::from_hz(hz),
+            })
+            .unwrap();
+    }
+
+    /// `timer` and `buzzer_timer` must already be configured via
+    /// [`Self::configure_timer`] and [`Self::configure_buzzer_timer`].
     /// Under `riil`, GPIO4 (Sharp IR LED) is owned by `Sensors` instead.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
-        ledc: &Ledc<'d>,
+        ledc: &'d Ledc<'d>,
         timer: &'d LedcTimer<'d, LowSpeed>,
+        buzzer_timer: &'d LedcTimer<'d, LowSpeed>,
+        buzzer_hz: u32,
         fan_pin: GPIO18<'d>,
         #[cfg(feature = "hils")] ir_led_pin: esp_hal::peripherals::GPIO4<'d>,
         buzzer_pin: GPIO23<'d>,
@@ -51,22 +70,45 @@ impl<'d> Actuators<'d> {
         y: GPIO26<'d>,
         r: GPIO27<'d>,
     ) -> Self {
+        // Fan PWM: Channel0, Timer0, 25 kHz.
         let mut fan = ledc.channel::<LowSpeed>(channel::Number::Channel0, fan_pin);
         let _ = fan.configure(channel::config::Config {
             timer,
             duty_pct: 0,
             drive_mode: esp_hal::gpio::DriveMode::PushPull,
         });
+        // Passive piezo: Channel1, Timer1, tunable 500..=6000 Hz (default 3 kHz).
+        let mut buzzer = ledc.channel::<LowSpeed>(channel::Number::Channel1, buzzer_pin);
+        buzzer
+            .configure(channel::config::Config {
+                timer: buzzer_timer,
+                duty_pct: 0,
+                drive_mode: esp_hal::gpio::DriveMode::PushPull,
+            })
+            .unwrap();
         let cfg = OutputConfig::default();
         Self {
+            ledc,
             fan,
             #[cfg(feature = "hils")]
             _ir_led: Output::new(ir_led_pin, Level::High, cfg),
-            buzzer: Output::new(buzzer_pin, Level::Low, cfg),
+            buzzer,
+            buzzer_hz: clamp_buzzer_hz(buzzer_hz),
             led_g: Output::new(g, Level::High, cfg),
             led_y: Output::new(y, Level::Low, cfg),
             led_r: Output::new(r, Level::Low, cfg),
         }
+    }
+
+    /// Reconfigure LEDC Timer1 frequency at runtime without touching Timer0 (fan).
+    pub fn set_buzzer_freq_hz(&mut self, hz: u32) {
+        let hz = clamp_buzzer_hz(hz);
+        if hz == self.buzzer_hz {
+            return;
+        }
+        let mut t1 = self.ledc.timer::<LowSpeed>(timer::Number::Timer1);
+        Self::configure_buzzer_timer(&mut t1, hz);
+        self.buzzer_hz = hz;
     }
 
     pub fn set_fan_duty_pct(&mut self, pct: f32) {
@@ -87,7 +129,8 @@ impl<'d> Actuators<'d> {
     }
 
     pub fn set_buzzer(&mut self, on: bool) {
-        self.buzzer.set_level(on.into());
+        let duty = if on { 128 } else { 0 };
+        self.buzzer.set_duty_hw(duty);
     }
 }
 

@@ -31,8 +31,8 @@ use esp_radio::wifi::{
     WifiController,
 };
 use karhutla_core::{
-    buzzer::buzzer_on, cfg, record::BackupRecord, AlarmState, CmdMsg, FirmwareCore, Telemetry,
-    TuningMode, TuningParams,
+    buzzer::buzzer_on, cfg, clamp_buzzer_hz, record::BackupRecord, AlarmState, CmdMsg,
+    FirmwareCore, Telemetry, TuningMode, TuningParams, BUZZER_HZ_DEFAULT,
 };
 use static_cell::StaticCell;
 
@@ -60,6 +60,8 @@ pub enum CfgReq {
     Unlock,
     Revert,
     Reset,
+    TestBuzzer,
+    TestBuzzerOff,
 }
 
 #[derive(Clone, Copy)]
@@ -93,6 +95,8 @@ pub static SHARED_STATUS: SharedStatus = SharedStatus {
     epoch_s: AtomicU32::new(0),
 };
 pub static BUZZER_STATE: AtomicU8 = AtomicU8::new(0);
+pub static BUZZER_HZ: AtomicU32 = AtomicU32::new(BUZZER_HZ_DEFAULT);
+static BUZZER_TEST_UNTIL_MS: Mutex<CS, RefCell<Option<u64>>> = Mutex::new(RefCell::new(None));
 pub static MQTT_CONNECTED: AtomicBool = AtomicBool::new(false);
 
 pub static TEL_SIG: Signal<CS, Telemetry> = Signal::new();
@@ -191,11 +195,25 @@ async fn buzzer_task() {
     let mut tick = Ticker::every(Duration::from_millis(20));
     loop {
         tick.next().await;
+        let now_ms = Instant::now().as_millis();
         let st = state_from_u8(BUZZER_STATE.load(Ordering::Relaxed));
         let full = SHARED_STATUS.log_full.load(Ordering::Relaxed);
-        let on = buzzer_on(st, full, Instant::now().as_millis());
+        let target_hz = BUZZER_HZ.load(Ordering::Relaxed);
+        let test_on = BUZZER_TEST_UNTIL_MS.lock(|c| {
+            let mut slot = c.borrow_mut();
+            match *slot {
+                Some(until) if now_ms < until => true,
+                Some(_) => {
+                    *slot = None;
+                    false
+                }
+                None => false,
+            }
+        });
+        let on = test_on || buzzer_on(st, full, now_ms);
         ACT.lock(|c| {
             if let Some(a) = c.borrow_mut().as_mut() {
+                a.0.set_buzzer_freq_hz(target_hz);
                 a.0.set_buzzer(on);
             }
         });
@@ -334,6 +352,8 @@ fn refresh_status(store: &FlashLogStore<'_>, rtc: &mut RtcClock<'_>) -> (u32, bo
 }
 
 fn set_cfg(mode: TuningMode, saved: bool, params: TuningParams, err: Option<&'static str>) {
+    let params = params.clamped();
+    BUZZER_HZ.store(params.buzzer_hz, Ordering::Relaxed);
     CURRENT_CFG.lock(|c| *c.borrow_mut() = CfgState { mode, saved, params, err });
 }
 
@@ -404,6 +424,15 @@ async fn storage_rtc_task(mut store: FlashLogStore<'static>, mut rtc: RtcClock<'
                         let p = flash_saved.unwrap_or_else(TuningParams::factory_default);
                         set_cfg(TuningMode::Fixed, flash_saved.is_some(), p, None);
                         PARAMS_SIG.signal(p);
+                    }
+                    CfgReq::TestBuzzer => {
+                        let until = Instant::now().as_millis().saturating_add(2500);
+                        BUZZER_TEST_UNTIL_MS.lock(|c| *c.borrow_mut() = Some(until));
+                        continue;
+                    }
+                    CfgReq::TestBuzzerOff => {
+                        BUZZER_TEST_UNTIL_MS.lock(|c| *c.borrow_mut() = None);
+                        continue;
                     }
                     CfgReq::Reset => match store.erase_tuning_params() {
                         Ok(()) => {
@@ -481,7 +510,7 @@ async fn main(spawner: Spawner) -> ! {
         .with_scl(p.GPIO22);
     let rtc = RtcClock::new(i2c);
     esp_println::println!(
-        "[boot] karhutla-esp32 mode={} wifi='{}' (fallback='{}') broker={}:{} log_count={} cfg_saved={} rtc_hw={}",
+        "[boot] karhutla-esp32 mode={} wifi='{}' (fallback='{}') broker={}:{} log_count={} cfg_saved={} buzzer_hz={} rtc_hw={}",
         if IS_HILS { "HILS" } else { "RIIL" },
         cfg::WIFI_SSID,
         cfg::WIFI_FALLBACK_SSID,
@@ -489,21 +518,31 @@ async fn main(spawner: Spawner) -> ! {
         cfg::MQTT_PORT,
         store.status().0,
         saved_opt.is_some(),
+        clamp_buzzer_hz(init_params.buzzer_hz),
         rtc.is_hw_present(),
     );
 
-    // Actuators (LEDC fan + LEDs + buzzer).
+    // Actuators (LEDC fan + LEDs + passive piezo).
     static LEDC: StaticCell<Ledc<'static>> = StaticCell::new();
     static TIMER0: StaticCell<timer::Timer<'static, LowSpeed>> = StaticCell::new();
+    static TIMER1: StaticCell<timer::Timer<'static, LowSpeed>> = StaticCell::new();
     let ledc = LEDC.init(Ledc::new(p.LEDC));
     ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
     let ledc: &'static Ledc<'static> = ledc;
+    // Timer0: fan PWM, 25 kHz.
     let mut t0 = ledc.timer::<LowSpeed>(timer::Number::Timer0);
     Actuators::configure_timer(&mut t0);
     let t0: &'static timer::Timer<'static, LowSpeed> = TIMER0.init(t0);
+    // Timer1: buzzer PWM, tunable 500..=6000 Hz (loaded from Flash or default 3 kHz).
+    let init_buzzer_hz = clamp_buzzer_hz(init_params.buzzer_hz);
+    let mut t1 = ledc.timer::<LowSpeed>(timer::Number::Timer1);
+    Actuators::configure_buzzer_timer(&mut t1, init_buzzer_hz);
+    let t1: &'static timer::Timer<'static, LowSpeed> = TIMER1.init(t1);
     let actuators = Actuators::new(
         ledc,
         t0,
+        t1,
+        init_buzzer_hz,
         p.GPIO18,
         #[cfg(feature = "hils")]
         p.GPIO4,

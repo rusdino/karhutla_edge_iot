@@ -81,6 +81,7 @@ pub fn dispatch_tuning(
     ok_toast: Option<String>,
 ) {
     let tgt = target.read().clone();
+    let is_test_buzzer = matches!(req.action.as_str(), "test_buzzer" | "test_buzzer_off");
     state.write().tuning_busy = true;
     spawn(async move {
         let res = send_tuning(&tgt, req).await;
@@ -88,9 +89,13 @@ pub fn dispatch_tuning(
         s.tuning_busy = false;
         match res {
             Ok(resp) => {
-                s.apply_tuning_state(resp.tuning);
+                if !is_test_buzzer {
+                    s.apply_tuning_state(resp.tuning);
+                }
                 if resp.ok {
-                    s.tuning_dirty = false;
+                    if !is_test_buzzer {
+                        s.tuning_dirty = false;
+                    }
                     if let Some(msg) = ok_toast {
                         s.push_toast(msg, "ok", None, None);
                     }
