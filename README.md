@@ -1,9 +1,9 @@
 # Karhutla Edge-IoT
 
-Sistem pemantauan dini dan kendali mitigasi asap kebakaran hutan/lahan (karhutla) berbasis **ESP32 (`no_std` Rust + Embassy)** dan **aplikasi lintas platform Rust + Dioxus 0.7** (Web, Desktop Linux, dan Android APK).
+Sistem pemantauan dini dan kendali mitigasi asap kebakaran hutan/lahan (karhutla) berbasis **ESP32 (`no_std` Rust + Embassy)** dan **aplikasi lintas platform Rust + Dioxus 0.7** (Web, Desktop Linux/Windows, dan Android APK).
 
 - **Web Live (GitHub Pages):** https://rusdino.github.io/karhutla_edge_iot/
-- **Unduh Rilis Siap Pakai (`v0.1.0` — Android APK `arm64-v8a`, Desktop, Server):** https://github.com/rusdino/karhutla_edge_iot/releases/tag/v0.1.0
+- **Unduh Rilis Siap Pakai (`v0.2.0` — Android APK `arm64-v8a`, Linux, Windows, Server & Web):** https://github.com/rusdino/karhutla_edge_iot/releases/tag/v0.2.0
 
 ---
 
@@ -26,13 +26,15 @@ flowchart LR
 ## Mau Pakai yang Mana? (Panduan Cepat)
 
 ### 1. Coba Simulasi Tanpa Alat (Di Laptop atau Browser)
-1. Unduh **`karhutla-desktop-linux-x86_64-v0.1.0.tar.gz`** dari halaman [Rilis v0.1.0](https://github.com/rusdino/karhutla_edge_iot/releases/tag/v0.1.0), ekstrak, lalu jalankan `./karhutla-ui` (server `:8080` & broker lokal `:6669` otomatis siap).
-   - Untuk server tanpa tampilan GUI (*headless*), pakai **`karhutla-server-linux-x86_64-v0.1.0.tar.gz`** dan jalankan `./karhutla-server --web-dir ./web`.
+1. Unduh dari halaman [Rilis v0.2.0](https://github.com/rusdino/karhutla_edge_iot/releases/tag/v0.2.0):
+   - **Linux Desktop:** **`karhutla-desktop-linux-x86_64-v0.2.0.tar.gz`** — ekstrak lalu jalankan `./karhutla-ui` (server `:8080` & broker lokal `:6669` otomatis siap).
+   - **Windows Desktop:** **`karhutla-desktop-windows-x86_64-v0.2.0.zip`** — ekstrak lalu jalankan `karhutla-ui.exe`.
+   - **Linux Server (*headless*):** **`karhutla-server-linux-x86_64-v0.2.0.tar.gz`** — ekstrak lalu jalankan `./karhutla-server --web-dir ./web`.
 2. Atau buka https://rusdino.github.io/karhutla_edge_iot/ di browser, ketuk tombol **`Server LAN`** di bilah atas, lalu arahkan ke alamat server lokal Anda (`http://127.0.0.1:8080` atau `http://<IP_LAN>:8080`).
 3. Di dashboard, pilih skenario (`Api Cepat`, `Membara Lambat`, `Udara Bersih`, atau `Putus Sensor`) lalu klik **Mulai** (`1x`–`20x`).
 
 ### 2. Pantau & Kendalikan dari HP Android
-1. Unduh dan pasang **[`karhutla-android-arm64-v8a-v0.1.0.apk`](https://github.com/rusdino/karhutla_edge_iot/releases/download/v0.1.0/karhutla-android-arm64-v8a-v0.1.0.apk)** *(dibangun untuk HP Android ARM64, mendukung halaman memori 16 KB pada Android 15/16)*.
+1. Unduh dan pasang **[`karhutla-android-arm64-v8a-v0.2.0.apk`](https://github.com/rusdino/karhutla_edge_iot/releases/download/v0.2.0/karhutla-android-arm64-v8a-v0.2.0.apk)** *(dibangun untuk HP Android ARM64, mendukung halaman memori 16 KB pada Android 15/16)*.
    - Jika muncul peringatan Play Protect saat instalasi *sideload*, ketuk **Detail selengkapnya → Tetap instal**.
 2. Setelah aplikasi terbuka, ketuk tombol **`LAN`** di pojok kanan atas untuk memilih cara terhubung:
    - **`Server LAN (:8080)`** — hubungkan ke laptop yang menjalankan Desktop App / `karhutla-server` di Wi-Fi atau hotspot yang sama. Bisa menjalankan simulasi SITL/HILS, unduh log flash ESP32, dan melihat grafik lengkap.
