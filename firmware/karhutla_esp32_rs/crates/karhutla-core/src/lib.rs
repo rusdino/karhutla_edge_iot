@@ -21,12 +21,62 @@ pub mod cfg {
     // ---- Jaringan ----
     pub const WIFI_SSID: &str = match option_env!("KARHUTLA_WIFI_SSID") {
         Some(v) => v,
-        None => "Hotspot LSKK",
+        None => "TestingEsp3201",
     };
     pub const WIFI_PASS: &str = match option_env!("KARHUTLA_WIFI_PASS") {
         Some(v) => v,
+        None => "TuruDisek09",
+    };
+    pub const WIFI_FALLBACK_SSID: &str = match option_env!("KARHUTLA_WIFI_FALLBACK_SSID") {
+        Some(v) => v,
+        None => "Hotspot LSKK",
+    };
+    pub const WIFI_FALLBACK_PASS: &str = match option_env!("KARHUTLA_WIFI_FALLBACK_PASS") {
+        Some(v) => v,
         None => "stei.lskk",
     };
+
+    /// Returns the lowest-index non-empty SSID in `ssids`, or `None` if all slots are empty.
+    pub fn first_nonempty_wifi(ssids: &[&str]) -> Option<usize> {
+        let mut i = 0;
+        while i < ssids.len() {
+            if !ssids[i].is_empty() {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Selects the next Wi-Fi slot index after a connection failure.
+    /// Prefers the next distinct non-empty SSID when one exists; otherwise stays on `current`
+    /// (normalized to `0` if out of bounds) when non-empty, or falls back to the first non-empty slot.
+    pub fn next_wifi_index(current: usize, ssids: &[&str]) -> Option<usize> {
+        let n = ssids.len();
+        if n == 0 {
+            return None;
+        }
+        let cur = if current < n { current } else { 0 };
+        let cur_ssid = ssids[cur];
+        let mut step = 1;
+        while step < n {
+            let cand = if cur < n - step {
+                cur + step
+            } else {
+                step - (n - cur)
+            };
+            let cand_ssid = ssids[cand];
+            if !cand_ssid.is_empty() && cand_ssid != cur_ssid {
+                return Some(cand);
+            }
+            step += 1;
+        }
+        if !cur_ssid.is_empty() {
+            Some(cur)
+        } else {
+            first_nonempty_wifi(ssids)
+        }
+    }
     pub const MQTT_HOST: &str = match option_env!("KARHUTLA_MQTT_HOST") {
         Some(v) => v,
         None => "10.8.43.15",

@@ -211,6 +211,14 @@ fn handle_publish(topic: &str, payload: &[u8]) {
             "FORCE_MAX" => CmdMsg::ForceMax,
             "FORCE_OFF" => CmdMsg::ForceOff,
             "RESET" => CmdMsg::Reset,
+            "FT_ON" => {
+                crate::set_isd_ft(true);
+                return;
+            }
+            "FT_OFF" => {
+                crate::set_isd_ft(false);
+                return;
+            }
             _ => return,
         };
         let _ = CMD_CH.try_send(c);

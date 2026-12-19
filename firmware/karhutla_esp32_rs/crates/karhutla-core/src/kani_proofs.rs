@@ -301,3 +301,59 @@ fn verify_encode_base64_bounded() {
         assert!(res == Ok(need));
     }
 }
+
+#[kani::proof]
+fn verify_wifi_cfg_bounds() {
+    assert!(cfg::WIFI_SSID.len() <= 32);
+    assert!(cfg::WIFI_FALLBACK_SSID.len() <= 32);
+    if !cfg::WIFI_SSID.is_empty() {
+        assert!(cfg::WIFI_PASS.len() >= 8 && cfg::WIFI_PASS.len() <= 63);
+    }
+    if !cfg::WIFI_FALLBACK_SSID.is_empty() {
+        assert!(cfg::WIFI_FALLBACK_PASS.len() >= 8 && cfg::WIFI_FALLBACK_PASS.len() <= 63);
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn verify_wifi_failover_selection() {
+    fn pick_ssid(tag: u8) -> &'static str {
+        match tag {
+            0 => "",
+            1 => "A",
+            _ => "B",
+        }
+    }
+    let s0 = pick_ssid(kani::any());
+    let s1 = pick_ssid(kani::any());
+    let ssids = [s0, s1];
+    let cur: usize = kani::any();
+
+    let first = cfg::first_nonempty_wifi(&ssids);
+    match first {
+        None => {
+            assert!(s0.is_empty() && s1.is_empty());
+        }
+        Some(i) => {
+            assert!(i < ssids.len() && !ssids[i].is_empty());
+            if !s0.is_empty() {
+                assert!(i == 0);
+            }
+        }
+    }
+
+    let next = cfg::next_wifi_index(cur, &ssids);
+    match next {
+        None => {
+            assert!(s0.is_empty() && s1.is_empty());
+        }
+        Some(i) => {
+            assert!(i < ssids.len() && !ssids[i].is_empty());
+            let norm = if cur < ssids.len() { cur } else { 0 };
+            let other = 1 - norm;
+            if !ssids[other].is_empty() && ssids[other] != ssids[norm] {
+                assert!(i == other);
+            }
+        }
+    }
+}

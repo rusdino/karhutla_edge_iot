@@ -897,4 +897,125 @@ pub proof fn theorem_buzzer_periodic(segs: Seq<(u32, bool)>, cycle: u32, now_ms:
     };
 }
 
+// ============================================================================
+// 7. Wi-Fi Failover Slot Selection (`lib.rs::cfg::{first_nonempty_wifi, next_wifi_index}`)
+// ============================================================================
+
+pub open spec fn has_nonempty_slot(nonempty: Seq<bool>) -> bool {
+    exists|i: int| 0 <= i < nonempty.len() && nonempty[i]
+}
+
+pub open spec fn wrap_cand(cur: int, step: int, n: int) -> int {
+    if cur < n - step { cur + step } else { step - (n - cur) }
+}
+
+pub open spec fn has_distinct_nonempty(nonempty: Seq<bool>, slot_id: Seq<u64>, cur: int) -> bool
+    recommends
+        0 <= cur < nonempty.len(),
+        nonempty.len() == slot_id.len(),
+{
+    exists|i: int| 0 <= i < nonempty.len() && nonempty[i] && slot_id[i] != slot_id[cur]
+}
+
+pub fn verified_first_nonempty_wifi(nonempty: &[bool]) -> (res: Option<usize>)
+    ensures
+        match res {
+            None => !has_nonempty_slot(nonempty@),
+            Some(idx) => {
+                &&& idx < nonempty.len()
+                &&& nonempty@[idx as int]
+                &&& forall|j: int| 0 <= j < idx as int ==> !nonempty@[j]
+            }
+        },
+{
+    let mut i: usize = 0;
+    while i < nonempty.len()
+        invariant
+            i <= nonempty.len(),
+            forall|j: int| 0 <= j < i as int ==> !nonempty@[j],
+        decreases nonempty.len() - i,
+    {
+        if nonempty[i] {
+            return Some(i);
+        }
+        i = i + 1;
+    }
+    None
+}
+
+pub fn verified_next_wifi_index(
+    current: usize,
+    nonempty: &[bool],
+    slot_id: &[u64],
+) -> (res: Option<usize>)
+    requires
+        nonempty.len() == slot_id.len(),
+    ensures
+        match res {
+            None => !has_nonempty_slot(nonempty@),
+            Some(idx) => {
+                let norm: int = if current < nonempty.len() { current as int } else { 0 };
+                &&& idx < nonempty.len()
+                &&& nonempty@[idx as int]
+                &&& has_distinct_nonempty(nonempty@, slot_id@, norm)
+                    ==> slot_id@[idx as int] != slot_id@[norm]
+            }
+        },
+{
+    let n: usize = nonempty.len();
+    if n == 0 {
+        return None;
+    }
+    let cur: usize = if current < n { current } else { 0 };
+    let cur_id: u64 = slot_id[cur];
+    let mut step: usize = 1;
+    while step < n
+        invariant
+            1 <= step <= n,
+            n == nonempty.len(),
+            n == slot_id.len(),
+            cur < n,
+            cur == (if current < n { current } else { 0 }),
+            cur_id == slot_id@[cur as int],
+            forall|k: int| 1 <= k < step as int ==>
+                !(nonempty@[#[trigger] wrap_cand(cur as int, k, n as int)]
+                    && slot_id@[wrap_cand(cur as int, k, n as int)] != cur_id),
+        decreases n - step,
+    {
+        let cand: usize = if cur < n - step {
+            cur + step
+        } else {
+            step - (n - cur)
+        };
+        assert(cand as int == wrap_cand(cur as int, step as int, n as int));
+        assert(cand < n);
+        if nonempty[cand] && slot_id[cand] != cur_id {
+            return Some(cand);
+        }
+        step = step + 1;
+    }
+    proof {
+        assert(!has_distinct_nonempty(nonempty@, slot_id@, cur as int)) by {
+            if has_distinct_nonempty(nonempty@, slot_id@, cur as int) {
+                let witness = choose|i: int| 0 <= i < n as int && nonempty@[i] && slot_id@[i] != cur_id;
+                assert(witness != cur as int);
+                let k: int = if witness > cur as int {
+                    witness - cur as int
+                } else {
+                    n as int - (cur as int - witness)
+                };
+                assert(1 <= k && k < n as int);
+                assert(wrap_cand(cur as int, k, n as int) == witness);
+                assert(!(nonempty@[wrap_cand(cur as int, k, n as int)]
+                    && slot_id@[wrap_cand(cur as int, k, n as int)] != cur_id));
+            }
+        };
+    }
+    if nonempty[cur] {
+        Some(cur)
+    } else {
+        verified_first_nonempty_wifi(nonempty)
+    }
+}
+
 } // verus!

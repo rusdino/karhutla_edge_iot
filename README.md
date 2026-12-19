@@ -59,13 +59,15 @@ flowchart LR
 | **RTC DS3231 / DS1307** | `SDA` / `SCL` | **`GPIO21`** / **`GPIO22`** | Bus I2C `0x68` (`100 kHz`), catu `3.3V`, baterai `CR2032` |
 | **Driver MOSFET + Kipas DC** | `Gate` | **`GPIO18`** (`PWM 25 kHz`) | Resistor seri `100 Ω` + *pull-down* `10 kΩ` ke `GND`; dioda flyback paralel kipas |
 | **Buzzer Aktif** | `+` (Signal) | **`GPIO23`** | Membunyikan 8 pola status FSM × kondisi flash penuh |
+| **ISD1820 (Feed-Through Mic → Speaker)** | `FT` (Feed-Through) | **`GPIO19`** | Aktif `HIGH` saat boot (mic langsung ke speaker); dapat diubah via MQTT `FT_ON` / `FT_OFF` |
 | **LED Status FSM** | `Anoda` | **`GPIO25` / `26` / `27`** | Hijau (`25`), Kuning (`26`), Merah (`27`), masing-masing seri `R 220 Ω` ke `GND` |
 
 > [!CAUTION]
 > **Aturan Keselamatan Hardware:**
 > 1. Tegangan maksimum pin ADC ESP32 adalah **3,3 V**, sedangkan `Vo` Sharp (~3,6–4,5 V) dan `AO` MQ-135 (hingga 5 V) lebih tinggi. Pembagi tegangan `10 kΩ / 20 kΩ` wajib dipasang agar ESP32 tidak rusak.
 > 2. Gunakan **`GPIO34` & `GPIO35` (`ADC1`)** — jangan dipindah ke pin `ADC2` karena `ADC2` tidak dapat dibaca saat Wi-Fi ESP32 aktif.
-> 3. Satukan seluruh jalur **`GND`** (ESP32, catu daya `5V`/`12V` kipas, sensor, RTC, dan Source MOSFET).
+> 3. Pin `GPIO19` mengeluarkan logika **3,3 V**. Untuk modul **ISD1820**, catu daya **3,3 V** kompatibel langsung; jika modul dicatu **5 V**, pastikan ambang `V_IH` pin `FT` aman atau gunakan *level shifter*.
+> 4. Satukan seluruh jalur **`GND`** (ESP32, catu daya `5V`/`12V` kipas, sensor, ISD1820, RTC, dan Source MOSFET).
 
 ### Kalibrasi Sensor Sebelum Dipakai di Lapangan
 1. **Sharp GP2Y1010AU0F:** ukur tegangan bersih (`DUST_V0`) di udara bersih dan sesuaikan faktor `DUST_SLOPE` terhadap alat ukur PM referensi.
@@ -111,13 +113,16 @@ Untuk membangun Android APK secara lokal (jika `ANDROID_HOME` & `ANDROID_NDK_HOM
 *(Build otomatis untuk Web, Desktop Linux, dan Android APK `arm64-v8a` juga tersedia di [build-apps.yml](.github/workflows/build-apps.yml).)*
 
 ### 2. Firmware ESP32 Utama: Rust `no_std` + Embassy (`firmware/karhutla_esp32_rs/`)
-Edit `WIFI_SSID`, `WIFI_PASS`, dan `MQTT_HOST` (IP LAN laptop/server) pada `mod cfg` di [lib.rs](firmware/karhutla_esp32_rs/crates/karhutla-core/src/lib.rs), lalu flash:
+Pengaturan Wi-Fi default di `mod cfg` pada [lib.rs](firmware/karhutla_esp32_rs/crates/karhutla-core/src/lib.rs) menggunakan jaringan primer **`TestingEsp3201`** dan cadangan (*fallback*) **`Hotspot LSKK`**, serta dapat ditimpa saat kompilasi lewat variabel lingkungan `KARHUTLA_WIFI_SSID`, `KARHUTLA_WIFI_PASS`, `KARHUTLA_WIFI_FALLBACK_SSID`, `KARHUTLA_WIFI_FALLBACK_PASS`, dan `KARHUTLA_MQTT_HOST` (default `10.8.43.15`). Edit nilai tersebut jika diperlukan, lalu verifikasi dan flash:
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
 source "$HOME/export-esp.sh"
 
-# Uji logika DSP, FSM, RTC, dan backup flash di Linux
+# Uji logika DSP, FSM, RTC, failover Wi-Fi, dan backup flash di Linux
 (cd firmware/karhutla_esp32_rs/crates/karhutla-core && cargo test --target x86_64-unknown-linux-gnu)
+
+# (Opsional) Jalankan seluruh lapis verifikasi: no_std, unit/proptest, Kani, dan Verus
+./firmware/karhutla_esp32_rs/verify_all.sh
 
 # Build firmware (pilih mode hils atau riil)
 (cd firmware/karhutla_esp32_rs/firmware && cargo +esp build --release --features hils)
@@ -148,8 +153,10 @@ karhutla_app/                    Platform terpadu Full-Rust (Dioxus 0.7 + Axum +
   scripts/build_android_apk.sh   Skrip build & verifikasi Android APK (arm64-v8a)
 firmware/karhutla_esp32_rs/      Firmware utama ESP32 (Rust no_std + Embassy)
   partitions.csv                 Tabel partisi flash 4 MiB (nvs, factory, logs 2,625 MiB)
-  crates/karhutla-core/          DSP, Kalman, FSM, RTC BCD, 8 pola buzzer, codec MQTT, record 64B
-  firmware/                      Task async kontrol 1 Hz, buzzer 20 ms, Wi-Fi/MQTT & flash log
+  verify_all.sh                  Skrip verifikasi: no_std, unit/proptest, Kani, dan Verus
+  verus/karhutla_proofs.rs       Bukti formal SMT Verus (unbounded)
+  crates/karhutla-core/          DSP, Kalman, FSM, RTC BCD, 8 pola buzzer, codec MQTT, failover Wi-Fi, record 64B
+  firmware/                      Task async kontrol 1 Hz, buzzer 20 ms, ISD1820 FT, Wi-Fi/MQTT & flash log
 firmware/karhutla_esp32/         Firmware fallback Native ESP-IDF (PlatformIO tanpa Arduino)
 docs/wiring_diagram.svg          Diagram skematik wiring hardware ESP32
 mosquitto.conf                   Konfigurasi broker Mosquitto lokal (port 6669)
@@ -166,7 +173,7 @@ config.py / core.py / plant.py / forecast.py / logger.py / dashboard.py / sitl.p
   - `control_task`: menjalankan rantai `Median3 → PM-proxy → Kalman2 → skor gas → FI → FSM → PWM LEDC 25 kHz` pada 1 Hz (mode `riil`) atau *lock-step* (mode `hils`, watchdog 5 detik). Saat MQTT putus, sampel otomatis dikirim ke antrean backup flash.
   - `buzzer_task`: berjalan independen setiap 20 ms mengevaluasi `karhutla_core::buzzer::buzzer_on`.
   - `storage_rtc_task`: mengelola partisi flash `logs` (`0x150000`, `2,625 MiB`, kapasitas `43.008` sampel *append-only*), membaca/sinkronisasi RTC I2C (`GPIO21`/`22`, `0x68`), dan melayani sinkronisasi log CRC32 serta penghapusan dua fase (`META`, `GET`, `CLEAR`).
-  - `wifi_task`, `net_task`, `mqtt_task`: mengelola Wi-Fi, TCP/IP `embassy-net`, *Last Will* (`karhutla/status`), heartbeat 1 Hz (`karhutla/hb`), dan topik `karhutla/log/*`. Kontrol lokal dan penyimpanan flash tetap berjalan meskipun Wi-Fi/MQTT putus.
+  - `wifi_task`, `net_task`, `mqtt_task`: mengelola Wi-Fi dengan failover otomatis (`TestingEsp3201` sebagai primer → `Hotspot LSKK` sebagai cadangan, jeda ulang 3 detik, dan kembali memprioritaskan SSID primer setelah koneksi terputus), TCP/IP `embassy-net`, *Last Will* (`karhutla/status`), heartbeat 1 Hz (`karhutla/hb`), perintah **`FT_ON` / `FT_OFF`** untuk pin `FT` ISD1820 (`GPIO19`, aktif `HIGH` saat boot), serta topik `karhutla/log/*`. Kontrol lokal dan penyimpanan flash tetap berjalan meskipun Wi-Fi/MQTT putus.
 - **Fallback Native ESP-IDF (`firmware/karhutla_esp32/`):** memakai FreeRTOS + `framework = espidf` tanpa Arduino (`controlTask` & `buzzerTask` di Core 1, Wi-Fi/`esp_mqtt_client` di Core 0). Edit [config.h](firmware/karhutla_esp32/include/config.h) lalu jalankan `pio run -e hils -t upload` atau `pio run -e riil -t upload`.
 
 </details>
@@ -185,7 +192,7 @@ Jika ingin memakai aplikasi pihak ketiga **IoT MQTT Panel** di Android:
 | Prakiraan AI (60 detik) | `karhutla/forecast` / `karhutla/f/{pm_forecast,eta_bahaya_s,slope,mae}` | JSON / angka skalar |
 | Heartbeat & flash backup | `karhutla/hb` | JSON (`mode`, `rtc_ok`, `epoch_s`, `log_count`, `log_cap`, `log_full`) |
 | Status koneksi node | `karhutla/status` | `online` / `offline` (*retained Last Will*) |
-| Perintah override kipas | `karhutla/cmd` *(Publish)* | `AUTO`, `FORCE_MAX`, `FORCE_OFF`, atau `RESET` |
+| Perintah override & audio | `karhutla/cmd` *(Publish)* | `AUTO`, `FORCE_MAX`, `FORCE_OFF`, `RESET`, `FT_ON`, atau `FT_OFF` |
 
 </details>
 

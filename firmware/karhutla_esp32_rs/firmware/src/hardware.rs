@@ -1,4 +1,4 @@
-//! Hardware drivers: actuators (LEDC fan, LEDs, buzzer), sensors (riil), DS3231 RTC.
+//! Hardware drivers: actuators (LEDC fan, LEDs, buzzer, ISD1820 FT), sensors (riil), DS3231 RTC.
 use esp_hal::{
     gpio::{Level, Output, OutputConfig},
     i2c::master::I2c,
@@ -7,7 +7,7 @@ use esp_hal::{
         timer::{self, Timer as LedcTimer, TimerIFace},
         Ledc, LowSpeed,
     },
-    peripherals::{GPIO18, GPIO23, GPIO25, GPIO26, GPIO27},
+    peripherals::{GPIO18, GPIO19, GPIO23, GPIO25, GPIO26, GPIO27},
     time::Rate,
     Blocking,
 };
@@ -24,6 +24,7 @@ pub struct Actuators<'d> {
     #[cfg(feature = "hils")]
     _ir_led: Output<'d>,
     buzzer: Output<'d>,
+    isd_ft: Output<'d>,
     led_g: Output<'d>,
     led_y: Output<'d>,
     led_r: Output<'d>,
@@ -47,6 +48,7 @@ impl<'d> Actuators<'d> {
         fan_pin: GPIO18<'d>,
         #[cfg(feature = "hils")] ir_led_pin: esp_hal::peripherals::GPIO4<'d>,
         buzzer_pin: GPIO23<'d>,
+        isd_ft_pin: GPIO19<'d>,
         g: GPIO25<'d>,
         y: GPIO26<'d>,
         r: GPIO27<'d>,
@@ -63,6 +65,8 @@ impl<'d> Actuators<'d> {
             #[cfg(feature = "hils")]
             _ir_led: Output::new(ir_led_pin, Level::High, cfg),
             buzzer: Output::new(buzzer_pin, Level::Low, cfg),
+            // ISD1820 FT (active HIGH): live mic feedthrough enabled at boot.
+            isd_ft: Output::new(isd_ft_pin, Level::High, cfg),
             led_g: Output::new(g, Level::High, cfg),
             led_y: Output::new(y, Level::Low, cfg),
             led_r: Output::new(r, Level::Low, cfg),
@@ -88,6 +92,10 @@ impl<'d> Actuators<'d> {
 
     pub fn set_buzzer(&mut self, on: bool) {
         self.buzzer.set_level(on.into());
+    }
+
+    pub fn set_isd_ft(&mut self, on: bool) {
+        self.isd_ft.set_level(on.into());
     }
 }
 
