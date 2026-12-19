@@ -20,6 +20,7 @@ fn bcd_dec(b: u8) -> Option<u8> {
 }
 
 fn bcd_enc(v: u8) -> u8 {
+    let v = v % 100;
     ((v / 10) << 4) | (v % 10)
 }
 

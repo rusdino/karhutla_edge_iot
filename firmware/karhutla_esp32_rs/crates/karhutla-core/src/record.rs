@@ -164,7 +164,7 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 
 /// Standard Base64 with '=' padding. Returns bytes written.
 pub fn encode_base64(input: &[u8], out: &mut [u8]) -> Result<usize, ()> {
-    let need = input.len().div_ceil(3) * 4;
+    let need = input.len().div_ceil(3).checked_mul(4).ok_or(())?;
     if out.len() < need {
         return Err(());
     }
@@ -184,7 +184,14 @@ pub fn encode_base64(input: &[u8], out: &mut [u8]) -> Result<usize, ()> {
 }
 
 pub fn is_slot_erased(raw: &[u8; 64]) -> bool {
-    raw.iter().all(|&b| b == 0xFF)
+    let mut i = 0;
+    while i < 64 {
+        if raw[i] != 0xFF {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// Returns the index of the first fully erased slot (= next write slot).

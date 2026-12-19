@@ -111,13 +111,16 @@ Untuk membangun Android APK secara lokal (jika `ANDROID_HOME` & `ANDROID_NDK_HOM
 *(Build otomatis untuk Web, Desktop Linux, dan Android APK `arm64-v8a` juga tersedia di [build-apps.yml](.github/workflows/build-apps.yml).)*
 
 ### 2. Firmware ESP32 Utama: Rust `no_std` + Embassy (`firmware/karhutla_esp32_rs/`)
-Edit `WIFI_SSID`, `WIFI_PASS`, dan `MQTT_HOST` (IP LAN laptop/server) pada `mod cfg` di [lib.rs](firmware/karhutla_esp32_rs/crates/karhutla-core/src/lib.rs), lalu flash:
+Pengaturan Wi-Fi default di `mod cfg` pada [lib.rs](firmware/karhutla_esp32_rs/crates/karhutla-core/src/lib.rs) menggunakan jaringan primer **`TestingEsp3201`** dan cadangan (*fallback*) **`Hotspot LSKK`**, serta dapat ditimpa saat kompilasi lewat variabel lingkungan `KARHUTLA_WIFI_SSID`, `KARHUTLA_WIFI_PASS`, `KARHUTLA_WIFI_FALLBACK_SSID`, `KARHUTLA_WIFI_FALLBACK_PASS`, dan `KARHUTLA_MQTT_HOST` (default `10.8.43.15`). Edit nilai tersebut jika diperlukan, lalu flash:
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
 source "$HOME/export-esp.sh"
 
-# Uji logika DSP, FSM, RTC, dan backup flash di Linux
+# Uji logika DSP, FSM, RTC, failover Wi-Fi, dan backup flash di Linux
 (cd firmware/karhutla_esp32_rs/crates/karhutla-core && cargo test --target x86_64-unknown-linux-gnu)
+
+# (Opsional) Jalankan seluruh lapis verifikasi: no_std, unit/proptest, Kani, dan Verus
+./firmware/karhutla_esp32_rs/verify_all.sh
 
 # Build firmware (pilih mode hils atau riil)
 (cd firmware/karhutla_esp32_rs/firmware && cargo +esp build --release --features hils)
@@ -148,7 +151,9 @@ karhutla_app/                    Platform terpadu Full-Rust (Dioxus 0.7 + Axum +
   scripts/build_android_apk.sh   Skrip build & verifikasi Android APK (arm64-v8a)
 firmware/karhutla_esp32_rs/      Firmware utama ESP32 (Rust no_std + Embassy)
   partitions.csv                 Tabel partisi flash 4 MiB (nvs, factory, logs 2,625 MiB)
-  crates/karhutla-core/          DSP, Kalman, FSM, RTC BCD, 8 pola buzzer, codec MQTT, record 64B
+  verify_all.sh                  Skrip verifikasi: no_std, unit/proptest, Kani, dan Verus
+  verus/karhutla_proofs.rs       Bukti formal SMT Verus (unbounded)
+  crates/karhutla-core/          DSP, Kalman, FSM, RTC BCD, 8 pola buzzer, codec MQTT, failover Wi-Fi, record 64B
   firmware/                      Task async kontrol 1 Hz, buzzer 20 ms, Wi-Fi/MQTT & flash log
 firmware/karhutla_esp32/         Firmware fallback Native ESP-IDF (PlatformIO tanpa Arduino)
 docs/wiring_diagram.svg          Diagram skematik wiring hardware ESP32
@@ -166,7 +171,7 @@ config.py / core.py / plant.py / forecast.py / logger.py / dashboard.py / sitl.p
   - `control_task`: menjalankan rantai `Median3 → PM-proxy → Kalman2 → skor gas → FI → FSM → PWM LEDC 25 kHz` pada 1 Hz (mode `riil`) atau *lock-step* (mode `hils`, watchdog 5 detik). Saat MQTT putus, sampel otomatis dikirim ke antrean backup flash.
   - `buzzer_task`: berjalan independen setiap 20 ms mengevaluasi `karhutla_core::buzzer::buzzer_on`.
   - `storage_rtc_task`: mengelola partisi flash `logs` (`0x150000`, `2,625 MiB`, kapasitas `43.008` sampel *append-only*), membaca/sinkronisasi RTC I2C (`GPIO21`/`22`, `0x68`), dan melayani sinkronisasi log CRC32 serta penghapusan dua fase (`META`, `GET`, `CLEAR`).
-  - `wifi_task`, `net_task`, `mqtt_task`: mengelola Wi-Fi, TCP/IP `embassy-net`, *Last Will* (`karhutla/status`), heartbeat 1 Hz (`karhutla/hb`), dan topik `karhutla/log/*`. Kontrol lokal dan penyimpanan flash tetap berjalan meskipun Wi-Fi/MQTT putus.
+  - `wifi_task`, `net_task`, `mqtt_task`: mengelola Wi-Fi dengan failover otomatis (`TestingEsp3201` sebagai primer → `Hotspot LSKK` sebagai cadangan, jeda ulang 3 detik, dan kembali memprioritaskan SSID primer setelah koneksi terputus), TCP/IP `embassy-net`, *Last Will* (`karhutla/status`), heartbeat 1 Hz (`karhutla/hb`), dan topik `karhutla/log/*`. Kontrol lokal dan penyimpanan flash tetap berjalan meskipun Wi-Fi/MQTT putus.
 - **Fallback Native ESP-IDF (`firmware/karhutla_esp32/`):** memakai FreeRTOS + `framework = espidf` tanpa Arduino (`controlTask` & `buzzerTask` di Core 1, Wi-Fi/`esp_mqtt_client` di Core 0). Edit [config.h](firmware/karhutla_esp32/include/config.h) lalu jalankan `pio run -e hils -t upload` atau `pio run -e riil -t upload`.
 
 </details>

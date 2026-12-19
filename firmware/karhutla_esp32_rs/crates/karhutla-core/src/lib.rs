@@ -4,6 +4,10 @@ use libm::{fabsf, fmaxf, fminf, powf};
 
 #[cfg(test)]
 mod golden_vectors;
+#[cfg(test)]
+mod proptests;
+#[cfg(kani)]
+mod kani_proofs;
 
 pub mod buzzer;
 pub mod mqtt_codec;
@@ -17,12 +21,62 @@ pub mod cfg {
     // ---- Jaringan ----
     pub const WIFI_SSID: &str = match option_env!("KARHUTLA_WIFI_SSID") {
         Some(v) => v,
-        None => "Hotspot LSKK",
+        None => "TestingEsp3201",
     };
     pub const WIFI_PASS: &str = match option_env!("KARHUTLA_WIFI_PASS") {
         Some(v) => v,
+        None => "TuruDisek09",
+    };
+    pub const WIFI_FALLBACK_SSID: &str = match option_env!("KARHUTLA_WIFI_FALLBACK_SSID") {
+        Some(v) => v,
+        None => "Hotspot LSKK",
+    };
+    pub const WIFI_FALLBACK_PASS: &str = match option_env!("KARHUTLA_WIFI_FALLBACK_PASS") {
+        Some(v) => v,
         None => "stei.lskk",
     };
+
+    /// Returns the lowest-index non-empty SSID in `ssids`, or `None` if all slots are empty.
+    pub fn first_nonempty_wifi(ssids: &[&str]) -> Option<usize> {
+        let mut i = 0;
+        while i < ssids.len() {
+            if !ssids[i].is_empty() {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Selects the next Wi-Fi slot index after a connection failure.
+    /// Prefers the next distinct non-empty SSID when one exists; otherwise stays on `current`
+    /// (normalized to `0` if out of bounds) when non-empty, or falls back to the first non-empty slot.
+    pub fn next_wifi_index(current: usize, ssids: &[&str]) -> Option<usize> {
+        let n = ssids.len();
+        if n == 0 {
+            return None;
+        }
+        let cur = if current < n { current } else { 0 };
+        let cur_ssid = ssids[cur];
+        let mut step = 1;
+        while step < n {
+            let cand = if cur < n - step {
+                cur + step
+            } else {
+                step - (n - cur)
+            };
+            let cand_ssid = ssids[cand];
+            if !cand_ssid.is_empty() && cand_ssid != cur_ssid {
+                return Some(cand);
+            }
+            step += 1;
+        }
+        if !cur_ssid.is_empty() {
+            Some(cur)
+        } else {
+            first_nonempty_wifi(ssids)
+        }
+    }
     pub const MQTT_HOST: &str = match option_env!("KARHUTLA_MQTT_HOST") {
         Some(v) => v,
         None => "10.8.43.15",
@@ -158,7 +212,7 @@ pub struct Telemetry {
 
 #[inline]
 fn clamp(x: f32, lo: f32, hi: f32) -> f32 {
-    if x < lo {
+    if !(x >= lo) {
         lo
     } else if x > hi {
         hi
@@ -236,6 +290,16 @@ impl Kalman2 {
     pub fn update(&mut self, z: f32, dt: f32) {
         let q = self.q;
         let r = self.r;
+        if !z.is_finite()
+            || !dt.is_finite()
+            || dt <= 0.0
+            || !q.is_finite()
+            || q < 0.0
+            || !r.is_finite()
+            || r <= 0.0
+        {
+            return;
+        }
         if !self.init {
             self.x0 = z;
             self.x1 = 0.0;
@@ -255,6 +319,9 @@ impl Kalman2 {
         let cap_p10 = self.p10 + dt * self.p11 + q * dt2 / 2.0;
         let cap_p11 = self.p11 + q * dt;
         let s = cap_p00 + r;
+        if !s.is_finite() || s <= 0.0 {
+            return;
+        }
         let k0 = cap_p00 / s;
         let k1 = cap_p10 / s;
         let y = z - px0;
@@ -549,6 +616,7 @@ impl FirmwareCore {
     }
 
     pub fn step(&mut self, v_dust: f32, v_mq: f32, seq: u32, dt: f32) -> Telemetry {
+        let dt = if dt.is_finite() && dt > 0.0 { dt } else { cfg::TS_S };
         self.seq = seq;
         self.last_vd = v_dust;
         self.last_vm = v_mq;
@@ -610,7 +678,11 @@ impl FirmwareCore {
         if self.mode != OpMode::Auto || matches!(state, AlarmState::Bahaya | AlarmState::Failsafe) {
             self.duty = target;
         } else {
-            self.duty += clamp(target - self.duty, -cfg::DUTY_SLEW, cfg::DUTY_SLEW);
+            self.duty = clamp(
+                self.duty + clamp(target - self.duty, -cfg::DUTY_SLEW, cfg::DUTY_SLEW),
+                0.0,
+                100.0,
+            );
         }
 
         self.current_telemetry(Some(v_dust), Some(v_mq))
@@ -769,5 +841,27 @@ mod tests {
         let lead = if tel.dcdt > 0.0 { tel.dcdt * 7.0 } else { 0.0 };
         let exp = tel.pm + 0.75 * cfg::GAS_FULL_PM * tel.g + lead;
         assert!((tel.fi - exp).abs() < 1e-3, "fi {} vs {}", tel.fi, exp);
+    }
+
+    #[test]
+    fn test_wifi_failover_selection() {
+        assert_eq!(cfg::first_nonempty_wifi(&["", ""]), None);
+        assert_eq!(cfg::first_nonempty_wifi(&["", "B"]), Some(1));
+        assert_eq!(cfg::first_nonempty_wifi(&["A", "B"]), Some(0));
+
+        assert_eq!(cfg::next_wifi_index(0, &[]), None);
+        assert_eq!(cfg::next_wifi_index(0, &["", ""]), None);
+        assert_eq!(cfg::next_wifi_index(0, &["A", "B"]), Some(1));
+        assert_eq!(cfg::next_wifi_index(1, &["A", "B"]), Some(0));
+        assert_eq!(cfg::next_wifi_index(99, &["A", "B"]), Some(1));
+        assert_eq!(cfg::next_wifi_index(0, &["A", ""]), Some(0));
+        assert_eq!(cfg::next_wifi_index(1, &["A", ""]), Some(0));
+        assert_eq!(cfg::next_wifi_index(0, &["", "B"]), Some(1));
+        assert_eq!(cfg::next_wifi_index(0, &["A", "A"]), Some(0));
+
+        assert!(cfg::WIFI_SSID.len() <= 32);
+        assert!(cfg::WIFI_FALLBACK_SSID.len() <= 32);
+        assert!((8..=63).contains(&cfg::WIFI_PASS.len()));
+        assert!((8..=63).contains(&cfg::WIFI_FALLBACK_PASS.len()));
     }
 }

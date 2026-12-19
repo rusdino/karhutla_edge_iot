@@ -130,23 +130,46 @@ async fn net_task(mut runner: Runner<'static, Interface>) {
 
 #[embassy_executor::task]
 async fn wifi_task(mut controller: WifiController<'static>) {
-    let station = StationConfig::default()
-        .with_ssid(cfg::WIFI_SSID.try_into().unwrap())
-        .with_authentication(AuthenticationMethodConfig::Wpa2Personal(
-            cfg::WIFI_PASS.try_into().unwrap(),
-        ));
-    let _ = controller.set_config(&WifiConfig::Station(station));
+    let ssids: [&str; 2] = [cfg::WIFI_SSID, cfg::WIFI_FALLBACK_SSID];
+    let networks: [(&str, &str); 2] = [
+        (cfg::WIFI_SSID, cfg::WIFI_PASS),
+        (cfg::WIFI_FALLBACK_SSID, cfg::WIFI_FALLBACK_PASS),
+    ];
     let _ = controller.set_power_saving(PowerSaveMode::None);
+    let mut idx = cfg::first_nonempty_wifi(&ssids).unwrap_or(0);
     loop {
-        esp_println::println!("[wifi] connecting to '{}'...", cfg::WIFI_SSID);
+        let Some(valid_idx) = (if idx < ssids.len() && !ssids[idx].is_empty() {
+            Some(idx)
+        } else {
+            cfg::first_nonempty_wifi(&ssids)
+        }) else {
+            Timer::after_secs(1).await;
+            continue;
+        };
+        idx = valid_idx;
+        let (ssid, pass) = networks[idx];
+        let station = StationConfig::default()
+            .with_ssid(ssid.try_into().unwrap())
+            .with_authentication(AuthenticationMethodConfig::Wpa2Personal(
+                pass.try_into().unwrap(),
+            ));
+        let _ = controller.set_config(&WifiConfig::Station(station));
+        esp_println::println!("[wifi] connecting to '{}'...", ssid);
         match controller.connect_async().await {
             Ok(_) => {
-                esp_println::println!("[wifi] connected");
+                esp_println::println!("[wifi] connected to '{}'", ssid);
                 let _ = controller.wait_for_disconnect_async().await;
-                esp_println::println!("[wifi] disconnected, retrying in 3s");
+                esp_println::println!("[wifi] disconnected from '{}', retrying in 3s", ssid);
+                idx = cfg::first_nonempty_wifi(&ssids).unwrap_or(0);
             }
             Err(e) => {
-                esp_println::println!("[wifi] connect err: {:?}, retrying in 3s", e);
+                idx = cfg::next_wifi_index(idx, &ssids).unwrap_or(0);
+                esp_println::println!(
+                    "[wifi] connect err on '{}': {:?}, retrying '{}' in 3s",
+                    ssid,
+                    e,
+                    networks[idx].0
+                );
             }
         }
         MQTT_CONNECTED.store(false, Ordering::Relaxed);
@@ -458,9 +481,10 @@ async fn main(spawner: Spawner) -> ! {
         .with_scl(p.GPIO22);
     let rtc = RtcClock::new(i2c);
     esp_println::println!(
-        "[boot] karhutla-esp32 mode={} wifi='{}' broker={}:{} log_count={} cfg_saved={} rtc_hw={}",
+        "[boot] karhutla-esp32 mode={} wifi='{}' (fallback='{}') broker={}:{} log_count={} cfg_saved={} rtc_hw={}",
         if IS_HILS { "HILS" } else { "RIIL" },
         cfg::WIFI_SSID,
+        cfg::WIFI_FALLBACK_SSID,
         cfg::MQTT_HOST,
         cfg::MQTT_PORT,
         store.status().0,
