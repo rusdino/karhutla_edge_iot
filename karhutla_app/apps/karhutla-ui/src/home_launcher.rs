@@ -46,13 +46,46 @@ impl FlashTarget {
 }
 
 #[cfg(feature = "desktop")]
+fn find_repo_subdir_from<'a>(
+    starts: impl IntoIterator<Item = &'a std::path::Path>,
+    rel: &str,
+    marker: &str,
+) -> Option<std::path::PathBuf> {
+    for start in starts {
+        for anc in start.ancestors() {
+            let candidate = anc.join(rel);
+            if candidate.join(marker).exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(feature = "desktop")]
+fn find_repo_subdir(rel: &str, marker: &str) -> Option<std::path::PathBuf> {
+    let cwd = std::env::current_dir().ok();
+    let exe = std::env::current_exe().ok();
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut starts = Vec::with_capacity(3);
+    if let Some(p) = cwd.as_deref() {
+        starts.push(p);
+    }
+    if let Some(p) = exe.as_deref() {
+        starts.push(p);
+    }
+    starts.push(manifest);
+    find_repo_subdir_from(starts, rel, marker)
+}
+
+#[cfg(feature = "desktop")]
 fn run_flash_command(target: FlashTarget, port: &str, bin_path: &str) -> Result<String, String> {
-    use std::path::Path;
     use std::process::Command;
 
     let port = port.trim();
     let bin = bin_path.trim();
-    let mut work_dir: Option<&str> = None;
+    let mut work_dir: Option<std::path::PathBuf> = None;
+    let mut mqtt_host_env: Option<String> = None;
 
     let (prog, args): (&str, Vec<String>) = match target {
         FlashTarget::RustRiil | FlashTarget::RustHils => {
@@ -65,16 +98,10 @@ fn run_flash_command(target: FlashTarget, port: &str, bin_path: &str) -> Result<
                 ("espflash", a)
             } else {
                 let feat = if target == FlashTarget::RustRiil { "riil" } else { "hils" };
-                let fw_dir = [
-                    "firmware/karhutla_esp32_rs/firmware",
-                    "../firmware/karhutla_esp32_rs/firmware",
-                    "../../firmware/karhutla_esp32_rs/firmware",
-                ]
-                .into_iter()
-                .find(|p| Path::new(p).join("Cargo.toml").exists())
-                .ok_or_else(|| "Folder `firmware/karhutla_esp32_rs/firmware` tidak ditemukan.".to_string())?;
-                work_dir = Some(fw_dir);
-
+                let fw_dir = find_repo_subdir("firmware/karhutla_esp32_rs/firmware", "Cargo.toml")
+                    .ok_or_else(|| {
+                        "Folder `firmware/karhutla_esp32_rs/firmware` tidak ditemukan. Jalankan aplikasi dari dalam repo atau gunakan file .bin siap pakai.".to_string()
+                    })?;
                 let mut a = vec![
                     "espflash".to_string(),
                     "flash".to_string(),
@@ -83,18 +110,36 @@ fn run_flash_command(target: FlashTarget, port: &str, bin_path: &str) -> Result<
                     "--features".to_string(),
                     feat.to_string(),
                 ];
+                if let Some(parent) = fw_dir.parent() {
+                    let pt = parent.join("partitions.csv");
+                    if pt.exists() {
+                        a.push("--partition-table".to_string());
+                        a.push(pt.to_string_lossy().into_owned());
+                    }
+                }
                 if !port.is_empty() {
                     a.push("--port".to_string());
                     a.push(port.to_string());
                 }
+                if std::env::var_os("KARHUTLA_MQTT_HOST").is_none() {
+                    let (ip, is_fallback) = karhutla_server::engine::detect_lan_ip_info();
+                    if !is_fallback {
+                        mqtt_host_env = Some(ip);
+                    }
+                }
+                work_dir = Some(fw_dir);
                 ("cargo", a)
             }
         }
         FlashTarget::CppPlatformIo => {
+            let pio_dir = find_repo_subdir("firmware/karhutla_esp32", "platformio.ini")
+                .ok_or_else(|| {
+                    "Folder `firmware/karhutla_esp32` tidak ditemukan. Jalankan aplikasi dari dalam repo atau gunakan file .bin siap pakai.".to_string()
+                })?;
             let mut a = vec![
                 "run".to_string(),
                 "-d".to_string(),
-                "firmware/karhutla_esp32".to_string(),
+                pio_dir.to_string_lossy().into_owned(),
                 "-t".to_string(),
                 "upload".to_string(),
             ];
@@ -130,8 +175,11 @@ fn run_flash_command(target: FlashTarget, port: &str, bin_path: &str) -> Result<
 
     let mut cmd = Command::new(prog);
     cmd.args(&args);
-    if let Some(dir) = work_dir {
+    if let Some(dir) = work_dir.as_deref() {
         cmd.current_dir(dir);
+    }
+    if let Some(host) = mqtt_host_env.as_deref() {
+        cmd.env("KARHUTLA_MQTT_HOST", host);
     }
 
     let output = cmd.output().map_err(|e| {
@@ -142,10 +190,18 @@ fn run_flash_command(target: FlashTarget, port: &str, bin_path: &str) -> Result<
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let dir_prefix = work_dir.map(|d| format!("(cd {d}) ")).unwrap_or_default();
+    let dir_prefix = work_dir
+        .as_deref()
+        .map(|d| format!("(cd {}) ", d.display()))
+        .unwrap_or_default();
+    let env_prefix = mqtt_host_env
+        .as_deref()
+        .map(|h| format!("KARHUTLA_MQTT_HOST={h} "))
+        .unwrap_or_default();
     let combined = format!(
-        "{}$ {} {}\n{}\n{}",
+        "{}{}$ {} {}\n{}\n{}",
         dir_prefix,
+        env_prefix,
         prog,
         args.join(" "),
         stdout.trim(),
