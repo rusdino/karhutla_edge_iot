@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 780" width="1240" height="780" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 802" width="1240" height="802" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
   <defs>
     <marker id="dot-black" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="5" markerHeight="5">
       <circle cx="4" cy="4" r="3.5" fill="#1E293B"/>
@@ -22,11 +22,11 @@
   </defs>
 
   <!-- Canvas -->
-  <rect x="2" y="2" width="1236" height="776" rx="14" fill="#FAFBFC" stroke="#CBD5E1" stroke-width="2"/>
+  <rect x="2" y="2" width="1236" height="798" rx="14" fill="#FAFBFC" stroke="#CBD5E1" stroke-width="2"/>
 
   <!-- Header -->
   <text x="30" y="34" class="title">WIRING DIAGRAM HARDWARE ESP32 — KARHUTLA EDGE-IOT</text>
-  <text x="30" y="55" class="subtitle">Referensi Pin Firmware Rust Embassy (karhutla_esp32_rs/src/hardware.rs) &amp; Fallback ESP-IDF (config.h) • ADC1 Aman Saat Wi-Fi Aktif</text>
+  <text x="30" y="55" class="subtitle">Referensi Pin Firmware Rust Embassy (karhutla_esp32_rs/firmware/src/hardware.rs) &amp; Fallback ESP-IDF (config.h) • ADC1 Aman Saat Wi-Fi Aktif</text>
   <line x1="28" y1="70" x2="1212" y2="70" stroke="#E2E8F0" stroke-width="1.5"/>
 
   <!-- ================= POWER & GND VERTICAL BUSES (LEFT) ================= -->
@@ -196,7 +196,7 @@
   <text x="738" y="244" text-anchor="end" class="pin-lbl-w">GPIO18 (PWM)</text>
 
   <circle cx="750" cy="348" r="5" fill="#9333EA" stroke="#F8FAFC" stroke-width="1.2"/>
-  <text x="738" y="352" text-anchor="end" class="pin-lbl-w">GPIO23 (Buzz)</text>
+  <text x="738" y="352" text-anchor="end" class="pin-lbl-w">GPIO23 (PWM)</text>
 
   <circle cx="750" cy="456" r="5" fill="#16A34A" stroke="#F8FAFC" stroke-width="1.2"/>
   <text x="738" y="460" text-anchor="end" class="pin-lbl-w">GPIO25 (LED H)</text>
@@ -259,21 +259,50 @@
   <rect x="814" y="156" width="66" height="20" rx="4" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/>
   <text x="847" y="170" text-anchor="middle" font-size="10" font-weight="700" fill="#991B1B">+5V / +12V</text>
 
-  <!-- 2. BUZZER AKTIF -->
-  <rect x="926" y="314" width="286" height="94" rx="10" class="card"/>
-  <rect x="926" y="314" width="286" height="30" rx="10" fill="#FAF5FF"/>
-  <rect x="926" y="332" width="286" height="12" fill="#FAF5FF"/>
-  <line x1="926" y1="344" x2="1212" y2="344" stroke="#E9D5FF" stroke-width="1"/>
-  <text x="938" y="334" class="card-hdr">Buzzer Aktif (8 Pola Alarm)</text>
+  <!-- 2. DRIVER MOSFET + BUZZER PASIF / PIEZO -->
+  <rect x="926" y="304" width="286" height="112" rx="10" class="card"/>
+  <rect x="926" y="304" width="286" height="28" rx="10" fill="#FAF5FF"/>
+  <rect x="926" y="320" width="286" height="12" fill="#FAF5FF"/>
+  <line x1="926" y1="332" x2="1212" y2="332" stroke="#E9D5FF" stroke-width="1"/>
+  <text x="938" y="323" class="card-hdr">Driver MOSFET + Buzzer Pasif / Piezo</text>
+  <text x="938" y="347" class="card-sub">Timer1/Ch1 • 500–6000 Hz • def. 3 kHz</text>
 
-  <text x="938" y="366" class="pin-lbl">VCC (+ Sinyal HIGH)</text>
-  <text x="938" y="394" class="pin-lbl">GND (-)</text>
-  <text x="1196" y="382" text-anchor="end" class="card-sub">Aktif 20 ms task</text>
-  <circle cx="926" cy="362" r="4" fill="#9333EA"/>
-  <circle cx="926" cy="390" r="4" fill="#1E293B"/>
+  <!-- +5V badge inside card (top-right of buzzer box, zero crossing) -->
+  <rect x="1156" y="336" width="44" height="16" rx="3" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1"/>
+  <text x="1178" y="347" text-anchor="middle" font-size="9.5" font-weight="700" fill="#991B1B">+5V</text>
+  <path d="M 1178 352 L 1178 360" stroke="#DC2626" stroke-width="1.8" fill="none"/>
 
-  <!-- GPIO23 (750,348) -> Buzzer (+) (926,362) -->
-  <path d="M 750 348 L 876 348 L 876 362 L 926 362" stroke="#9333EA" stroke-width="2.4" fill="none"/>
+  <!-- Buzzer / Piezo box inside card -->
+  <rect x="1098" y="360" width="102" height="46" rx="7" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.3"/>
+  <text x="1149" y="376" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0F172A">BUZZER / PIEZO</text>
+  <text x="1149" y="389" text-anchor="middle" font-size="8.5" fill="#475569">Dioda Flyback 1N4007</text>
+  <text x="1149" y="400" text-anchor="middle" font-size="8" fill="#64748B">(atau R 470Ω piezo)</text>
+
+  <!-- MOSFET block inside card -->
+  <rect x="1032" y="366" width="46" height="24" rx="4" fill="#E2E8F0" stroke="#64748B" stroke-width="1.1"/>
+  <text x="1055" y="381" text-anchor="middle" font-size="8.8" font-weight="700" fill="#0F172A">MOSFET</text>
+
+  <!-- Internal buzzer driver connections -->
+  <path d="M 1012 372 L 1032 372" stroke="#9333EA" stroke-width="1.8" fill="none"/>
+  <path d="M 1078 378 L 1098 378" stroke="#0284C7" stroke-width="1.8" fill="none"/>
+  <path d="M 1024 398 L 1055 398 L 1055 390" stroke="#1E293B" stroke-width="1.6" fill="none"/>
+
+  <!-- Left pins on Buzzer card -->
+  <text x="938" y="372" class="pin-lbl">GATE (PWM)</text>
+  <text x="938" y="402" class="pin-lbl">SOURCE → GND</text>
+  <circle cx="926" cy="368" r="4" fill="#9333EA"/>
+  <circle cx="926" cy="398" r="4" fill="#1E293B"/>
+
+  <!-- GPIO23 (750,348) -> R100 -> Gate (926,368) + 10k pull-down to GND bus (900,398) -->
+  <path d="M 750 348 L 774 348" stroke="#9333EA" stroke-width="2.4" fill="none"/>
+  <rect x="774" y="338" width="48" height="20" rx="4" class="comp-box"/>
+  <text x="798" y="352" text-anchor="middle" class="comp-txt">100 Ω</text>
+  <path d="M 822 348 L 876 348 L 876 368 L 926 368" stroke="#9333EA" stroke-width="2.4" fill="none"/>
+  <circle cx="848" cy="348" r="3" fill="#9333EA"/>
+  <path d="M 848 348 L 848 366" stroke="#1E293B" stroke-width="1.8" fill="none"/>
+  <rect x="824" y="366" width="48" height="17" rx="3" class="comp-box"/>
+  <text x="848" y="378" text-anchor="middle" class="comp-txt">10 kΩ</text>
+  <path d="M 848 383 L 848 398 L 900 398" stroke="#1E293B" stroke-width="1.8" fill="none"/>
 
   <!-- 3. 3x STATUS LEDs -->
   <rect x="926" y="426" width="286" height="210" rx="10" class="card"/>
@@ -321,38 +350,40 @@
   <path d="M 750 576 L 758 576 L 758 612 L 926 612" stroke="#1E293B" stroke-width="2.2" fill="none"/>
   <path d="M 900 270 L 900 612" stroke="#1E293B" stroke-width="2.2" fill="none"/>
   <path d="M 900 270 L 926 270" stroke="#1E293B" stroke-width="2.2" fill="none"/>
-  <path d="M 900 390 L 926 390" stroke="#1E293B" stroke-width="2.2" fill="none"/>
+  <path d="M 900 398 L 926 398" stroke="#1E293B" stroke-width="2.2" fill="none"/>
   <circle cx="900" cy="274" r="3.5" fill="#1E293B"/>
-  <circle cx="900" cy="390" r="3.5" fill="#1E293B"/>
+  <circle cx="900" cy="398" r="3.5" fill="#1E293B"/>
   <circle cx="900" cy="612" r="3.5" fill="#1E293B"/>
 
   <!-- ================= BOTTOM CALLOUTS ================= -->
   <!-- Safety Box -->
-  <rect x="28" y="658" width="690" height="98" rx="10" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5"/>
-  <text x="44" y="681" class="warn-title">PERINGATAN KEAMANAN &amp; ADC ESP32 (MAKS. 3,3 V)</text>
-  <text x="44" y="702" class="warn-txt">1. Sensor Sharp Vo dan MQ-135 AO berlevel 5V — wajib melewati pembagi tegangan 10 kΩ / 20 kΩ (V_adc = V_out × 2/3).</text>
-  <text x="44" y="721" class="warn-txt">2. Gunakan GPIO34 &amp; GPIO35 (ADC1) — jangan pindah ke pin ADC2 karena tidak bisa dibaca saat Wi-Fi aktif.</text>
-  <text x="44" y="740" class="warn-txt">3. Pastikan semua jalur GND (ESP32, catu daya 5V/12V kipas, sensor, MOSFET Source, dan RTC) terhubung bersama.</text>
+  <rect x="28" y="658" width="690" height="118" rx="10" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5"/>
+  <text x="44" y="680" class="warn-title">PERINGATAN KEAMANAN &amp; ADC ESP32 (MAKS. 3,3 V)</text>
+  <text x="44" y="699" class="warn-txt">1. Sensor Sharp Vo dan MQ-135 AO berlevel 5V — wajib melewati pembagi tegangan 10 kΩ / 20 kΩ (V_adc = V_out × 2/3).</text>
+  <text x="44" y="717" class="warn-txt">2. Gunakan GPIO34 &amp; GPIO35 (ADC1) — jangan pindah ke pin ADC2 karena tidak bisa dibaca saat Wi-Fi aktif.</text>
+  <text x="44" y="735" class="warn-txt">3. Driver GPIO23: jangan sambung buzzer elektromagnetik (~16–50 Ω) langsung ke GPIO; pakai MOSFET + flyback 5V</text>
+  <text x="58" y="751" class="warn-txt">(atau seri R 470 Ω–1 kΩ untuk piezo kapasitif murni) agar rel 3,3V &amp; ADC1 tidak terganggu.</text>
+  <text x="44" y="768" class="warn-txt">4. Satukan semua jalur GND (ESP32, catu 5V/12V kipas, sensor, Source MOSFET kipas &amp; buzzer, serta RTC).</text>
 
   <!-- Legend Box -->
-  <rect x="736" y="658" width="476" height="98" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="736" y="658" width="476" height="118" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
   <text x="752" y="681" class="leg-title">LEGENDA WARNA KABEL</text>
 
-  <line x1="752" y1="700" x2="782" y2="700" stroke="#DC2626" stroke-width="3"/>
-  <text x="790" y="704" class="leg-txt">Daya +5V / LED Merah</text>
+  <line x1="752" y1="704" x2="782" y2="704" stroke="#DC2626" stroke-width="3"/>
+  <text x="790" y="708" class="leg-txt">Daya +5V / LED Merah</text>
 
-  <line x1="752" y1="723" x2="782" y2="723" stroke="#EA580C" stroke-width="3"/>
-  <text x="790" y="727" class="leg-txt">Daya +3,3V (RTC)</text>
+  <line x1="752" y1="730" x2="782" y2="730" stroke="#EA580C" stroke-width="3"/>
+  <text x="790" y="734" class="leg-txt">Daya +3,3V (RTC)</text>
 
-  <line x1="752" y1="744" x2="782" y2="744" stroke="#1E293B" stroke-width="3"/>
-  <text x="790" y="748" class="leg-txt">Ground (GND) Bersama</text>
+  <line x1="752" y1="756" x2="782" y2="756" stroke="#1E293B" stroke-width="3"/>
+  <text x="790" y="760" class="leg-txt">Ground (GND) Bersama</text>
 
-  <line x1="964" y1="700" x2="994" y2="700" stroke="#D97706" stroke-width="3"/>
-  <text x="1002" y="704" class="leg-txt">Analog Debu (GPIO34)</text>
+  <line x1="964" y1="704" x2="994" y2="704" stroke="#D97706" stroke-width="3"/>
+  <text x="1002" y="708" class="leg-txt">Analog Debu (GPIO34)</text>
 
-  <line x1="964" y1="723" x2="994" y2="723" stroke="#7C3AED" stroke-width="3"/>
-  <text x="1002" y="727" class="leg-txt">Analog Gas / Buzzer</text>
+  <line x1="964" y1="730" x2="994" y2="730" stroke="#9333EA" stroke-width="3"/>
+  <text x="1002" y="734" class="leg-txt">Analog Gas / PWM Buzzer</text>
 
-  <line x1="964" y1="744" x2="994" y2="744" stroke="#0D9488" stroke-width="3"/>
-  <text x="1002" y="748" class="leg-txt">PWM / Trigger / I2C RTC</text>
+  <line x1="964" y1="756" x2="994" y2="756" stroke="#2563EB" stroke-width="3"/>
+  <text x="1002" y="760" class="leg-txt">PWM Kipas / Trigger / I2C</text>
 </svg>
